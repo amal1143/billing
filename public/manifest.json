@@ -1,0 +1,19 @@
+{
+  "name": "K.M MOBILE TECH Billing",
+  "short_name": "KM Billing",
+  "description": "POS Billing, Inventory & Business Accounting for K.M MOBILE TECH",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#14213d",
+  "background_color": "#f8fafc",
+  "icons": [
+    {
+      "src": "/logo.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
