@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Boxes,
   Edit3,
+  Loader2,
   PackageX,
   Plus,
   Search,
@@ -23,6 +24,7 @@ const EMPTY_FORM = {
 
 export default function Inventory({
   products,
+  isSaving,
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
@@ -33,6 +35,7 @@ export default function Inventory({
   const [editingProduct, setEditingProduct] = useState(null)
   const [formValues, setFormValues] = useState(EMPTY_FORM)
   const [formError, setFormError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
 
   const stockSummary = useMemo(() => {
@@ -101,8 +104,9 @@ export default function Inventory({
     setFormError('')
   }
 
-  const handleSaveProduct = (e) => {
+  const handleSaveProduct = async (e) => {
     e.preventDefault()
+    if (submitting || isSaving) return
     const productName = formValues.name.trim()
     const sku = formValues.sku.trim().toUpperCase()
     const price = Number(formValues.price)
@@ -134,22 +138,39 @@ export default function Inventory({
       lowStockLimit,
     }
 
-    if (editingProduct) {
-      onUpdateProduct(editingProduct.id, payload)
-      onNotify('success', `Updated "${productName}" in inventory.`)
-    } else {
-      onAddProduct(payload)
-      onNotify('success', `Added "${productName}" to inventory.`)
-    }
+    setSubmitting(true)
+    try {
+      const ok = editingProduct
+        ? await onUpdateProduct(editingProduct.id, payload)
+        : await onAddProduct(payload)
 
-    closeFormModal()
+      if (ok) {
+        onNotify(
+          'success',
+          editingProduct
+            ? `Updated "${productName}" in inventory.`
+            : `Added "${productName}" to inventory.`
+        )
+        closeFormModal()
+      }
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  const confirmDelete = () => {
-    if (!deleteTarget) return
-    onDeleteProduct(deleteTarget.id)
-    onNotify('success', `Deleted "${deleteTarget.name}" from inventory.`)
-    setDeleteTarget(null)
+  const confirmDelete = async () => {
+    if (!deleteTarget || submitting) return
+    const target = deleteTarget
+    setSubmitting(true)
+    try {
+      const ok = await onDeleteProduct(target.id)
+      if (ok) {
+        onNotify('success', `Deleted "${target.name}" from inventory.`)
+        setDeleteTarget(null)
+      }
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -454,9 +475,11 @@ export default function Inventory({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 sm:flex-none min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 active:scale-95 shadow-sm transition-all"
+                  disabled={submitting || isSaving}
+                  className="flex-1 sm:flex-none min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-50 active:scale-95 shadow-sm transition-all"
                 >
-                  {editingProduct ? 'Save Changes' : 'Add Product'}
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {submitting ? 'Saving...' : editingProduct ? 'Save Changes' : 'Add Product'}
                 </button>
               </div>
             </form>

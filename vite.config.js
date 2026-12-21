@@ -18,18 +18,20 @@ export default defineConfig({
         navigateFallback: '/index.html',
         runtimeCaching: [
           {
-            urlPattern: ({ request }) =>
-              request.destination === 'document' ||
-              request.destination === 'script' ||
-              request.destination === 'style',
+            urlPattern: ({ url, request }) =>
+              url.origin === self.location.origin &&
+              (request.destination === 'document' ||
+                request.destination === 'script' ||
+                request.destination === 'style'),
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'km-app-shell-cache',
             },
           },
           {
-            urlPattern: ({ request }) =>
-              request.destination === 'image' || request.destination === 'font',
+            urlPattern: ({ url, request }) =>
+              url.origin === self.location.origin &&
+              (request.destination === 'image' || request.destination === 'font'),
             handler: 'CacheFirst',
             options: {
               cacheName: 'km-assets-cache',

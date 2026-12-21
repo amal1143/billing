@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileImage,
+  Loader2,
   MessageCircle,
   Minus,
   Phone,
@@ -34,7 +35,9 @@ import ConfirmModal from './ConfirmModal'
 export default function Billing({
   products,
   sales,
+  invoiceSequences,
   settings,
+  isSaving,
   onFinalizeSale,
   onOpenInvoiceModal,
   onNotify,
@@ -76,7 +79,10 @@ export default function Billing({
     return () => observer.disconnect()
   }, [])
 
-  const nextInvoiceNo = useMemo(() => getNextInvoiceNumber(sales), [sales])
+  const nextInvoiceNo = useMemo(
+    () => getNextInvoiceNumber(sales, invoiceSequences),
+    [sales, invoiceSequences]
+  )
 
   const cartQtyById = useMemo(() => {
     const map = new Map()
@@ -243,47 +249,55 @@ export default function Billing({
     }
   }
 
-  const handleGenerateBillImage = () => {
-    const finalizedBill = validateAndBuildBill()
-    if (!finalizedBill) return
-
-    onFinalizeSale(finalizedBill)
-    resetBillForm()
-    onNotify('success', `Bill #${finalizedBill.invoiceNo} finalized & stock updated.`)
-    onOpenInvoiceModal(finalizedBill)
-  }
-
-  const handleSendWhatsApp = async () => {
-    if (processingAction) return
-    const finalizedBill = validateAndBuildBill()
-    if (!finalizedBill) return
+  const handleGenerateBillImage = async () => {
+    if (processingAction || isSaving) return
+    const draftBill = validateAndBuildBill()
+    if (!draftBill) return
 
     setProcessingAction(true)
     try {
-      onFinalizeSale(finalizedBill)
+      const savedBill = await onFinalizeSale(draftBill)
+      if (!savedBill) return
+      resetBillForm()
+      onNotify('success', `Bill #${savedBill.invoiceNo} saved & synced.`)
+      onOpenInvoiceModal(savedBill)
+    } finally {
+      setProcessingAction(false)
+    }
+  }
+
+  const handleSendWhatsApp = async () => {
+    if (processingAction || isSaving) return
+    const draftBill = validateAndBuildBill()
+    if (!draftBill) return
+
+    setProcessingAction(true)
+    try {
+      const savedBill = await onFinalizeSale(draftBill)
+      if (!savedBill) return
       resetBillForm()
 
-      const { dataUrl, blob } = await generateInvoiceImage(finalizedBill, settings.logo)
+      const { dataUrl, blob } = await generateInvoiceImage(savedBill, settings.logo)
       const copyRes = await copyInvoiceImageToClipboard(blob)
 
       if (copyRes.copied) {
         onNotify(
           'success',
-          `Bill #${finalizedBill.invoiceNo} saved! Invoice image copied to clipboard — paste it in WhatsApp.`
+          `Bill #${savedBill.invoiceNo} saved! Invoice image copied to clipboard — paste it in WhatsApp.`
         )
       } else {
-        downloadInvoicePng(dataUrl, finalizedBill.invoiceNo)
+        downloadInvoicePng(dataUrl, savedBill.invoiceNo)
         onNotify(
           'info',
-          `Bill #${finalizedBill.invoiceNo} saved! PNG downloaded (clipboard image copy unsupported here).`
+          `Bill #${savedBill.invoiceNo} saved! PNG downloaded (clipboard image copy unsupported here).`
         )
       }
 
-      const waMessage = formatWhatsAppMessage(finalizedBill)
-      const waUrl = buildWhatsAppUrl(finalizedBill.customerPhone, waMessage)
+      const waMessage = formatWhatsAppMessage(savedBill)
+      const waUrl = buildWhatsAppUrl(savedBill.customerPhone, waMessage)
       const openedWin = window.open(waUrl, '_blank', 'noopener,noreferrer')
       if (!openedWin) {
-        onOpenInvoiceModal(finalizedBill)
+        onOpenInvoiceModal(savedBill)
         onNotify(
           'info',
           'Browser blocked opening WhatsApp automatically. Use "Copy Message" or "Share" in the preview.'
@@ -704,22 +718,30 @@ export default function Billing({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                 <button
                   type="button"
-                  disabled={cart.length === 0 || processingAction}
+                  disabled={cart.length === 0 || processingAction || isSaving}
                   onClick={handleGenerateBillImage}
                   className="min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold shadow-sm active:scale-95 transition-all"
                 >
-                  <FileImage className="w-4 h-4" />
-                  Generate Bill Image
+                  {processingAction ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <FileImage className="w-4 h-4" />
+                  )}
+                  {processingAction ? 'Saving Bill...' : 'Generate Bill Image'}
                 </button>
 
                 <button
                   type="button"
-                  disabled={cart.length === 0 || processingAction}
+                  disabled={cart.length === 0 || processingAction || isSaving}
                   onClick={handleSendWhatsApp}
                   className="min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold shadow-sm active:scale-95 transition-all"
                 >
-                  <MessageCircle className="w-4 h-4" />
-                  Send Bill on WhatsApp
+                  {processingAction ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <MessageCircle className="w-4 h-4" />
+                  )}
+                  {processingAction ? 'Saving Bill...' : 'Send Bill on WhatsApp'}
                 </button>
               </div>
             </div>

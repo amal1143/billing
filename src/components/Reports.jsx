@@ -3,6 +3,7 @@ import {
   Calendar,
   Eye,
   IndianRupee,
+  Loader2,
   PlusCircle,
   Receipt,
   Trash2,
@@ -37,6 +38,7 @@ const MONTH_NAMES = [
 export default function Reports({
   sales,
   expenses,
+  isSaving,
   onAddExpense,
   onDeleteExpense,
   onOpenInvoiceModal,
@@ -59,6 +61,7 @@ export default function Reports({
   const [expCategory, setExpCategory] = useState('Stock')
   const [expDate, setExpDate] = useState(todayParts.isoDate)
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState(null)
+  const [submittingExp, setSubmittingExp] = useState(false)
 
   const selectedMonthKey = `${selectedYear}-${selectedMonth}`
 
@@ -154,8 +157,9 @@ export default function Reports({
     return { billCount, salesTotal, expenseTotal, netIncome }
   }, [filteredSales, filteredExpenses])
 
-  const handleExpenseSubmit = (e) => {
+  const handleExpenseSubmit = async (e) => {
     e.preventDefault()
+    if (submittingExp || isSaving) return
     const title = expTitle.trim()
     const amount = Number(expAmount)
 
@@ -172,25 +176,38 @@ export default function Reports({
       return
     }
 
-    onAddExpense({
-      id: `exp-${Date.now()}`,
-      title,
-      amount: Math.round(amount * 100) / 100,
-      category: expCategory,
-      date: expDate,
-      createdAt: new Date().toISOString(),
-    })
+    setSubmittingExp(true)
+    try {
+      const ok = await onAddExpense({
+        title,
+        amount: Math.round(amount * 100) / 100,
+        category: expCategory,
+        date: expDate,
+      })
 
-    setExpTitle('')
-    setExpAmount('')
-    onNotify('success', `Recorded expense "${title}" (${formatMoney(amount)}).`)
+      if (ok) {
+        setExpTitle('')
+        setExpAmount('')
+        onNotify('success', `Recorded expense "${title}" (${formatMoney(amount)}).`)
+      }
+    } finally {
+      setSubmittingExp(false)
+    }
   }
 
-  const confirmDeleteExpense = () => {
-    if (!deleteExpenseTarget) return
-    onDeleteExpense(deleteExpenseTarget.id)
-    onNotify('success', `Deleted expense "${deleteExpenseTarget.title}".`)
-    setDeleteExpenseTarget(null)
+  const confirmDeleteExpense = async () => {
+    if (!deleteExpenseTarget || submittingExp) return
+    const target = deleteExpenseTarget
+    setSubmittingExp(true)
+    try {
+      const ok = await onDeleteExpense(target.id)
+      if (ok) {
+        onNotify('success', `Deleted expense "${target.title}".`)
+        setDeleteExpenseTarget(null)
+      }
+    } finally {
+      setSubmittingExp(false)
+    }
   }
 
   const isProfitPositive = kpis.netIncome >= 0
@@ -529,10 +546,15 @@ export default function Reports({
 
             <button
               type="submit"
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 active:scale-95 text-white text-sm font-semibold shadow-xs transition-all"
+              disabled={submittingExp || isSaving}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-50 active:scale-95 text-white text-sm font-semibold shadow-xs transition-all"
             >
-              <PlusCircle className="w-4 h-4" />
-              Add Expense
+              {submittingExp ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <PlusCircle className="w-4 h-4" />
+              )}
+              {submittingExp ? 'Saving...' : 'Add Expense'}
             </button>
           </form>
 

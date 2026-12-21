@@ -2,11 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3,
   Boxes,
+  Cloud,
+  Loader2,
   LogOut,
   Moon,
   ReceiptText,
+  RefreshCw,
   Settings as SettingsIcon,
   Sun,
+  WifiOff,
 } from 'lucide-react'
 import Billing from './components/Billing'
 import Inventory from './components/Inventory'
@@ -15,25 +19,40 @@ import Login from './components/Login'
 import Reports from './components/Reports'
 import Settings from './components/Settings'
 import Toast from './components/Toast'
-import { SHOP_INFO } from './data/defaultData'
+import {
+  DEFAULT_CREDENTIALS,
+  DEFAULT_SETTINGS,
+  SHOP_INFO,
+} from './data/defaultData'
 import {
   clearSessionAuthenticated,
-  commitInvoiceNumber,
   isSessionAuthenticated,
-  loadCredentials,
-  loadExpenses,
-  loadProducts,
-  loadSales,
-  loadSettings,
   loadTheme,
-  saveCredentials,
-  saveExpenses,
-  saveProducts,
-  saveSales,
-  saveSettings,
   saveTheme,
   setSessionAuthenticated,
 } from './utils/storage'
+import {
+  SETTINGS_KEYS,
+  clearAllBusinessDataInDb,
+  createSaleAndDeductStock,
+  deleteExpenseById,
+  deleteProductById,
+  fetchAllPosData,
+  fetchSettingsBundle,
+  fromDbExpense,
+  fromDbProduct,
+  fromDbSale,
+  insertExpense,
+  insertProduct,
+  normalizeCredentials,
+  normalizeInvoiceSequences,
+  normalizeShopSettings,
+  restoreBackupToDb,
+  saveCredentialsToDb,
+  saveShopSettingsToDb,
+  supabase,
+  updateProductById,
+} from './utils/supabase'
 
 const NAV_TABS = [
   { id: 'billing', label: 'Billing', icon: ReceiptText },
@@ -42,16 +61,30 @@ const NAV_TABS = [
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ]
 
+function getErrorText(err, fallback) {
+  if (!navigator.onLine) {
+    return 'You appear to be offline. Please check your internet connection and retry.'
+  }
+  if (err && typeof err.message === 'string' && err.message.trim()) {
+    return `${fallback} (${err.message})`
+  }
+  return fallback
+}
+
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => isSessionAuthenticated())
   const [activeTab, setActiveTab] = useState('billing')
   const [theme, setTheme] = useState(() => loadTheme())
 
-  const [products, setProducts] = useState(() => loadProducts())
-  const [sales, setSales] = useState(() => loadSales())
-  const [expenses, setExpenses] = useState(() => loadExpenses())
-  const [settings, setSettings] = useState(() => loadSettings())
-  const [credentials, setCredentials] = useState(() => loadCredentials())
+  const [products, setProducts] = useState([])
+  const [sales, setSales] = useState([])
+  const [expenses, setExpenses] = useState([])
+  const [invoiceSequences, setInvoiceSequences] = useState({})
+  const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS }))
+  const [credentials, setCredentials] = useState(() => ({ ...DEFAULT_CREDENTIALS }))
+
+  const [cloudStatus, setCloudStatus] = useState({ loaded: false, error: '', retrying: false })
+  const [pendingOpsCount, setPendingOpsCount] = useState(0)
 
   const [invoiceModalBill, setInvoiceModalBill] = useState(null)
   const [toasts, setToasts] = useState([])
@@ -94,6 +127,170 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
+  const runWithSaving = useCallback(async (taskFn) => {
+    setPendingOpsCount((c) => c + 1)
+    try {
+      return await taskFn()
+    } finally {
+      setPendingOpsCount((c) => Math.max(0, c - 1))
+    }
+  }, [])
+
+  // Fetch settings & credentials before login so Login screen shows latest logo & validates against cloud credentials
+  useEffect(() => {
+    if (isAuthenticated) return undefined
+    let cancelled = false
+    fetchSettingsBundle()
+      .then((bundle) => {
+        if (cancelled) return
+        setSettings(bundle.settings)
+        setCredentials(bundle.credentials)
+        setInvoiceSequences(bundle.invoiceSequences)
+      })
+      .catch(() => {
+        // Fallback to default credentials/logo if offline on login screen
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isAuthenticated])
+
+  const applyCloudSnapshot = useCallback((data) => {
+    setProducts(data.products)
+    setSales(data.sales)
+    setExpenses(data.expenses)
+    setSettings(data.settings)
+    setCredentials(data.credentials)
+    setInvoiceSequences(data.invoiceSequences)
+  }, [])
+
+  const loadCloudData = useCallback(async () => {
+    setCloudStatus((prev) => ({ ...prev, retrying: true, error: '' }))
+    try {
+      const data = await fetchAllPosData()
+      applyCloudSnapshot(data)
+      setCloudStatus({ loaded: true, error: '', retrying: false })
+    } catch (err) {
+      const msg = getErrorText(err, 'Could not load cloud data from Supabase.')
+      setCloudStatus({ loaded: false, error: msg, retrying: false })
+      notify('error', msg)
+    }
+  }, [applyCloudSnapshot, notify])
+
+  // Load initial data + subscribe to Supabase Realtime when authenticated
+  useEffect(() => {
+    if (!isAuthenticated) return undefined
+    let cancelled = false
+
+    fetchAllPosData()
+      .then((data) => {
+        if (cancelled) return
+        applyCloudSnapshot(data)
+        setCloudStatus({ loaded: true, error: '', retrying: false })
+      })
+      .catch((err) => {
+        if (cancelled) return
+        const msg = getErrorText(err, 'Could not load cloud data from Supabase.')
+        setCloudStatus({ loaded: false, error: msg, retrying: false })
+        notify('error', msg)
+      })
+
+    const channel = supabase
+      .channel('km-pos-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'products' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id
+            if (deletedId) {
+              setProducts((prev) => prev.filter((item) => item.id !== String(deletedId)))
+            }
+            return
+          }
+          if (payload.new) {
+            const mapped = fromDbProduct(payload.new)
+            setProducts((prev) => {
+              const exists = prev.some((item) => item.id === mapped.id)
+              const next = exists
+                ? prev.map((item) => (item.id === mapped.id ? mapped : item))
+                : [...prev, mapped]
+              return next.sort((a, b) => a.name.localeCompare(b.name))
+            })
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'sales' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id
+            if (deletedId) {
+              setSales((prev) => prev.filter((item) => item.id !== String(deletedId)))
+            }
+            return
+          }
+          if (payload.new) {
+            const mapped = fromDbSale(payload.new)
+            setSales((prev) => {
+              const exists = prev.some((item) => item.id === mapped.id)
+              const next = exists
+                ? prev.map((item) => (item.id === mapped.id ? mapped : item))
+                : [mapped, ...prev]
+              return next.sort(
+                (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+              )
+            })
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'expenses' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id
+            if (deletedId) {
+              setExpenses((prev) => prev.filter((item) => item.id !== String(deletedId)))
+            }
+            return
+          }
+          if (payload.new) {
+            const mapped = fromDbExpense(payload.new)
+            setExpenses((prev) => {
+              const exists = prev.some((item) => item.id === mapped.id)
+              const next = exists
+                ? prev.map((item) => (item.id === mapped.id ? mapped : item))
+                : [mapped, ...prev]
+              return next.sort((a, b) => String(b.date).localeCompare(String(a.date)))
+            })
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'settings' },
+        (payload) => {
+          if (!payload.new) return
+          const { key, value } = payload.new
+          if (key === SETTINGS_KEYS.SHOP) {
+            setSettings(normalizeShopSettings(value))
+          } else if (key === SETTINGS_KEYS.AUTH) {
+            setCredentials(normalizeCredentials(value))
+          } else if (key === SETTINGS_KEYS.INVOICE_SEQ) {
+            setInvoiceSequences(normalizeInvoiceSequences(value))
+          }
+        }
+      )
+      .subscribe()
+
+    return () => {
+      cancelled = true
+      supabase.removeChannel(channel)
+    }
+  }, [isAuthenticated, applyCloudSnapshot, notify])
+
   const stockAlertCount = useMemo(() => {
     return products.filter((p) => p.qty <= p.lowStockLimit).length
   }, [products])
@@ -108,115 +305,181 @@ export default function App() {
     clearSessionAuthenticated()
     setIsAuthenticated(false)
     setInvoiceModalBill(null)
+    setProducts([])
+    setSales([])
+    setExpenses([])
+    setCloudStatus({ loaded: false, error: '', retrying: false })
   }
 
-  // Inventory CRUD
-  const handleAddProduct = (newItem) => {
-    const created = {
-      ...newItem,
-      id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    }
-    setProducts((prev) => {
-      const next = [...prev, created]
-      saveProducts(next)
-      return next
-    })
-  }
-
-  const handleUpdateProduct = (productId, updatedFields) => {
-    setProducts((prev) => {
-      const next = prev.map((item) =>
-        item.id === productId ? { ...item, ...updatedFields } : item
-      )
-      saveProducts(next)
-      return next
-    })
-  }
-
-  const handleDeleteProduct = (productId) => {
-    setProducts((prev) => {
-      const next = prev.filter((item) => item.id !== productId)
-      saveProducts(next)
-      return next
-    })
-  }
-
-  // Finalize sale: deduct stock + log sale + commit daily invoice counter
-  const handleFinalizeSale = (finalizedBill) => {
-    setProducts((prev) => {
-      const qtyMap = new Map()
-      for (const line of finalizedBill.items) {
-        qtyMap.set(line.productId, (qtyMap.get(line.productId) || 0) + line.qty)
+  // Inventory CRUD (Supabase)
+  const handleAddProduct = async (newItem) => {
+    return runWithSaving(async () => {
+      try {
+        const created = await insertProduct(newItem)
+        setProducts((prev) => {
+          const exists = prev.some((item) => item.id === created.id)
+          const next = exists
+            ? prev.map((item) => (item.id === created.id ? created : item))
+            : [...prev, created]
+          return next.sort((a, b) => a.name.localeCompare(b.name))
+        })
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to add product to Supabase.'))
+        return false
       }
-      const next = prev.map((item) => {
-        const deducted = qtyMap.get(item.id) || 0
-        if (deducted === 0) return item
-        return { ...item, qty: Math.max(0, item.qty - deducted) }
-      })
-      saveProducts(next)
-      return next
-    })
-
-    setSales((prev) => {
-      const next = [finalizedBill, ...prev]
-      saveSales(next)
-      return next
-    })
-
-    commitInvoiceNumber(finalizedBill.invoiceNo)
-  }
-
-  // Expenses CRUD
-  const handleAddExpense = (expenseItem) => {
-    setExpenses((prev) => {
-      const next = [expenseItem, ...prev]
-      saveExpenses(next)
-      return next
     })
   }
 
-  const handleDeleteExpense = (expenseId) => {
-    setExpenses((prev) => {
-      const next = prev.filter((item) => item.id !== expenseId)
-      saveExpenses(next)
-      return next
+  const handleUpdateProduct = async (productId, updatedFields) => {
+    return runWithSaving(async () => {
+      try {
+        const updated = await updateProductById(productId, updatedFields)
+        setProducts((prev) =>
+          prev
+            .map((item) => (item.id === productId ? updated : item))
+            .sort((a, b) => a.name.localeCompare(b.name))
+        )
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to update product in Supabase.'))
+        return false
+      }
     })
   }
 
-  // Settings, Credentials, Backup & Factory Reset
-  const handleUpdateSettings = (nextSettings) => {
-    const ok = saveSettings(nextSettings)
-    if (!ok) {
-      notify('error', 'Browser storage quota exceeded. Try a smaller logo image.')
-      return false
-    }
-    setSettings(nextSettings)
-    return true
+  const handleDeleteProduct = async (productId) => {
+    return runWithSaving(async () => {
+      try {
+        await deleteProductById(productId)
+        setProducts((prev) => prev.filter((item) => item.id !== productId))
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to delete product from Supabase.'))
+        return false
+      }
+    })
   }
 
-  const handleUpdateCredentials = (nextCreds) => {
-    const ok = saveCredentials(nextCreds)
-    if (!ok) {
-      notify('error', 'Could not save credentials to browser storage.')
-      return false
-    }
-    setCredentials(nextCreds)
-    return true
+  // Finalize sale in Supabase: insert sale + deduct stock + persist daily sequence
+  const handleFinalizeSale = async (draftBill) => {
+    return runWithSaving(async () => {
+      try {
+        const result = await createSaleAndDeductStock(draftBill, products, invoiceSequences)
+        setSales((prev) => {
+          const exists = prev.some((s) => s.id === result.sale.id)
+          return exists
+            ? prev.map((s) => (s.id === result.sale.id ? result.sale : s))
+            : [result.sale, ...prev]
+        })
+        if (result.updatedProducts.length > 0) {
+          const updatedMap = new Map(result.updatedProducts.map((p) => [p.id, p]))
+          setProducts((prev) => prev.map((item) => updatedMap.get(item.id) || item))
+        }
+        setInvoiceSequences(result.invoiceSequences)
+        return result.sale
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to save bill. Please check connection and retry.'))
+        return null
+      }
+    })
   }
 
-  const handleRestoreBackup = (restored) => {
-    setProducts(restored.products)
-    setSales(restored.sales)
-    setExpenses(restored.expenses)
-    setSettings(restored.settings)
-    setCredentials(restored.credentials)
+  // Expenses CRUD (Supabase)
+  const handleAddExpense = async (expenseItem) => {
+    return runWithSaving(async () => {
+      try {
+        const created = await insertExpense(expenseItem)
+        setExpenses((prev) => {
+          const exists = prev.some((e) => e.id === created.id)
+          const next = exists
+            ? prev.map((e) => (e.id === created.id ? created : e))
+            : [created, ...prev]
+          return next.sort((a, b) => String(b.date).localeCompare(String(a.date)))
+        })
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to save expense to Supabase.'))
+        return false
+      }
+    })
   }
 
-  const handleDeleteAllData = (cleared) => {
-    setProducts(cleared.products)
-    setSales(cleared.sales)
-    setExpenses(cleared.expenses)
-    setInvoiceModalBill(null)
+  const handleDeleteExpense = async (expenseId) => {
+    return runWithSaving(async () => {
+      try {
+        await deleteExpenseById(expenseId)
+        setExpenses((prev) => prev.filter((item) => item.id !== expenseId))
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to delete expense from Supabase.'))
+        return false
+      }
+    })
+  }
+
+  // Settings, Credentials, Backup & Factory Reset (Supabase)
+  const handleUpdateSettings = async (nextSettings) => {
+    return runWithSaving(async () => {
+      try {
+        await saveShopSettingsToDb(nextSettings)
+        setSettings(nextSettings)
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to save shop settings to Supabase.'))
+        return false
+      }
+    })
+  }
+
+  const handleUpdateCredentials = async (nextCreds) => {
+    return runWithSaving(async () => {
+      try {
+        await saveCredentialsToDb(nextCreds)
+        setCredentials(nextCreds)
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to update login credentials in Supabase.'))
+        return false
+      }
+    })
+  }
+
+  const handleRestoreBackup = async (jsonText) => {
+    return runWithSaving(async () => {
+      try {
+        const restored = await restoreBackupToDb(jsonText, settings, credentials)
+        setProducts(restored.products)
+        setSales(restored.sales)
+        setExpenses(restored.expenses)
+        setSettings(restored.settings)
+        setCredentials(restored.credentials)
+        setInvoiceSequences(restored.invoiceSequences)
+        return { ok: true, restored }
+      } catch (err) {
+        return {
+          ok: false,
+          error: getErrorText(err, 'Failed to restore backup into Supabase.'),
+        }
+      }
+    })
+  }
+
+  const handleDeleteAllData = async () => {
+    return runWithSaving(async () => {
+      try {
+        const cleared = await clearAllBusinessDataInDb()
+        setProducts(cleared.products)
+        setSales(cleared.sales)
+        setExpenses(cleared.expenses)
+        setInvoiceSequences(cleared.invoiceSequences)
+        setInvoiceModalBill(null)
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Failed to clear Supabase data.'))
+        return false
+      }
+    })
   }
 
   if (!isAuthenticated) {
@@ -234,6 +497,11 @@ export default function App() {
     )
   }
 
+  const isInitialLoading =
+    isAuthenticated && ((!cloudStatus.loaded && !cloudStatus.error) || cloudStatus.retrying)
+  const syncError = cloudStatus.error
+  const isSyncing = isInitialLoading || pendingOpsCount > 0
+
   return (
     <div className="min-h-[100dvh] overflow-x-hidden bg-slate-50 dark:bg-slate-950 flex flex-col">
       {/* Top Sticky Header */}
@@ -249,9 +517,38 @@ export default function App() {
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-navy dark:text-white truncate">
-                {SHOP_INFO.name}
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-navy dark:text-white truncate">
+                  {SHOP_INFO.name}
+                </h1>
+                {isSyncing ? (
+                  <span
+                    title="Syncing with Supabase..."
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950/70 text-royal dark:text-blue-300 border border-blue-200/80 dark:border-blue-800 shrink-0"
+                  >
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span className="hidden sm:inline">Syncing</span>
+                  </span>
+                ) : syncError ? (
+                  <button
+                    type="button"
+                    onClick={loadCloudData}
+                    title="Sync error — tap to retry"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0"
+                  >
+                    <WifiOff className="w-3 h-3" />
+                    <span className="hidden sm:inline">Retry</span>
+                  </button>
+                ) : (
+                  <span
+                    title="Real-time cloud sync active"
+                    className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900 shrink-0"
+                  >
+                    <Cloud className="w-3 h-3" />
+                    Live
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate hidden sm:block">
                 {SHOP_INFO.address}
               </p>
@@ -319,53 +616,85 @@ export default function App() {
 
       {/* Main Workspace */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-[calc(7.75rem+env(safe-area-inset-bottom))] md:pb-8">
-        {activeTab === 'billing' && (
-          <Billing
-            products={products}
-            sales={sales}
-            settings={settings}
-            onFinalizeSale={handleFinalizeSale}
-            onOpenInvoiceModal={(bill) => setInvoiceModalBill(bill)}
-            onNotify={notify}
-          />
+        {syncError && !isInitialLoading && (
+          <div className="mb-4 rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 p-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-rose-800 dark:text-rose-200 text-xs sm:text-sm font-medium min-w-0">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span className="truncate">{syncError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadCloudData}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0 active:scale-95 transition-all"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          </div>
         )}
 
-        {activeTab === 'inventory' && (
-          <Inventory
-            products={products}
-            onAddProduct={handleAddProduct}
-            onUpdateProduct={handleUpdateProduct}
-            onDeleteProduct={handleDeleteProduct}
-            onNotify={notify}
-          />
-        )}
+        {isInitialLoading && products.length === 0 && sales.length === 0 && expenses.length === 0 ? (
+          <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+            <Loader2 className="w-8 h-8 animate-spin text-royal dark:text-blue-400" />
+            <p className="text-sm font-semibold">Syncing shop data from Supabase...</p>
+          </div>
+        ) : (
+          <>
+            {activeTab === 'billing' && (
+              <Billing
+                products={products}
+                sales={sales}
+                invoiceSequences={invoiceSequences}
+                settings={settings}
+                isSaving={pendingOpsCount > 0}
+                onFinalizeSale={handleFinalizeSale}
+                onOpenInvoiceModal={(bill) => setInvoiceModalBill(bill)}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === 'reports' && (
-          <Reports
-            sales={sales}
-            expenses={expenses}
-            onAddExpense={handleAddExpense}
-            onDeleteExpense={handleDeleteExpense}
-            onOpenInvoiceModal={(bill) => setInvoiceModalBill(bill)}
-            onNotify={notify}
-          />
-        )}
+            {activeTab === 'inventory' && (
+              <Inventory
+                products={products}
+                isSaving={pendingOpsCount > 0}
+                onAddProduct={handleAddProduct}
+                onUpdateProduct={handleUpdateProduct}
+                onDeleteProduct={handleDeleteProduct}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === 'settings' && (
-          <Settings
-            settings={settings}
-            credentials={credentials}
-            products={products}
-            sales={sales}
-            expenses={expenses}
-            theme={theme}
-            onToggleTheme={handleToggleTheme}
-            onUpdateSettings={handleUpdateSettings}
-            onUpdateCredentials={handleUpdateCredentials}
-            onRestoreBackup={handleRestoreBackup}
-            onDeleteAllData={handleDeleteAllData}
-            onNotify={notify}
-          />
+            {activeTab === 'reports' && (
+              <Reports
+                sales={sales}
+                expenses={expenses}
+                isSaving={pendingOpsCount > 0}
+                onAddExpense={handleAddExpense}
+                onDeleteExpense={handleDeleteExpense}
+                onOpenInvoiceModal={(bill) => setInvoiceModalBill(bill)}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <Settings
+                settings={settings}
+                credentials={credentials}
+                products={products}
+                sales={sales}
+                expenses={expenses}
+                invoiceSequences={invoiceSequences}
+                theme={theme}
+                isSaving={pendingOpsCount > 0}
+                onToggleTheme={handleToggleTheme}
+                onUpdateSettings={handleUpdateSettings}
+                onUpdateCredentials={handleUpdateCredentials}
+                onRestoreBackup={handleRestoreBackup}
+                onDeleteAllData={handleDeleteAllData}
+                onNotify={notify}
+              />
+            )}
+          </>
         )}
       </main>
 

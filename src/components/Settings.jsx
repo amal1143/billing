@@ -4,6 +4,7 @@ import {
   Download,
   ImagePlus,
   KeyRound,
+  Loader2,
   Moon,
   RotateCcw,
   Save,
@@ -14,11 +15,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { DEFAULT_LOGO, SHOP_INFO } from '../data/defaultData'
-import {
-  clearAllBusinessData,
-  exportBackupJson,
-  parseAndRestoreBackup,
-} from '../utils/storage'
+import { exportBackupJson } from '../utils/storage'
 import ConfirmModal from './ConfirmModal'
 
 export default function Settings({
@@ -27,7 +24,9 @@ export default function Settings({
   products,
   sales,
   expenses,
+  invoiceSequences,
   theme,
+  isSaving,
   onToggleTheme,
   onUpdateSettings,
   onUpdateCredentials,
@@ -35,11 +34,13 @@ export default function Settings({
   onDeleteAllData,
   onNotify,
 }) {
-  const [billedByInput, setBilledByInput] = useState(settings.defaultBilledBy || 'sanu')
+  const [billedByDraft, setBilledByDraft] = useState(null)
+  const billedByInput = billedByDraft ?? (settings.defaultBilledBy || 'sanu')
 
   // Credential change form
   const [currentPassword, setCurrentPassword] = useState('')
-  const [newUsername, setNewUsername] = useState(credentials.username || 'sanu')
+  const [usernameDraft, setUsernameDraft] = useState(null)
+  const newUsername = usernameDraft ?? (credentials.username || 'sanu')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
@@ -48,6 +49,7 @@ export default function Settings({
   const backupInputRef = useRef(null)
   const [pendingBackupText, setPendingBackupText] = useState('')
   const [dangerModalOpen, setDangerModalOpen] = useState(false)
+  const [busyAction, setBusyAction] = useState('')
 
   const handleLogoUpload = (e) => {
     const file = e.target.files?.[0]
@@ -64,10 +66,14 @@ export default function Settings({
     }
 
     const reader = new FileReader()
-    reader.onload = () => {
+    reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        if (onUpdateSettings({ ...settings, logo: reader.result })) {
-          onNotify('success', 'Shop logo updated successfully.')
+        setBusyAction('logo')
+        try {
+          const ok = await onUpdateSettings({ ...settings, logo: reader.result })
+          if (ok) onNotify('success', 'Shop logo updated & synced.')
+        } finally {
+          setBusyAction('')
         }
       }
     }
@@ -77,26 +83,40 @@ export default function Settings({
     reader.readAsDataURL(file)
   }
 
-  const handleResetLogo = () => {
-    if (onUpdateSettings({ ...settings, logo: DEFAULT_LOGO })) {
-      onNotify('info', 'Shop logo reset to default.')
+  const handleResetLogo = async () => {
+    if (busyAction || isSaving) return
+    setBusyAction('logo')
+    try {
+      const ok = await onUpdateSettings({ ...settings, logo: DEFAULT_LOGO })
+      if (ok) onNotify('info', 'Shop logo reset to default.')
+    } finally {
+      setBusyAction('')
     }
   }
 
-  const handleSaveBilledBy = (e) => {
+  const handleSaveBilledBy = async (e) => {
     e.preventDefault()
+    if (busyAction || isSaving) return
     const trimmed = billedByInput.trim()
     if (!trimmed) {
       onNotify('warning', 'Default "Billed by" staff name cannot be empty.')
       return
     }
-    if (onUpdateSettings({ ...settings, defaultBilledBy: trimmed })) {
-      onNotify('success', `Default staff name set to "${trimmed}".`)
+    setBusyAction('staff')
+    try {
+      const ok = await onUpdateSettings({ ...settings, defaultBilledBy: trimmed })
+      if (ok) {
+        setBilledByDraft(null)
+        onNotify('success', `Default staff name set to "${trimmed}".`)
+      }
+    } finally {
+      setBusyAction('')
     }
   }
 
-  const handleUpdateCredentials = (e) => {
+  const handleUpdateCredentials = async (e) => {
     e.preventDefault()
+    if (busyAction || isSaving) return
     if (currentPassword !== credentials.password) {
       onNotify('error', 'Current password is incorrect.')
       return
@@ -118,15 +138,22 @@ export default function Settings({
       return
     }
 
-    const updated = {
-      username: trimmedUser,
-      password: newPassword || credentials.password,
-    }
-    if (onUpdateCredentials(updated)) {
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
-      onNotify('success', 'Admin login credentials updated.')
+    setBusyAction('creds')
+    try {
+      const updated = {
+        username: trimmedUser,
+        password: newPassword || credentials.password,
+      }
+      const ok = await onUpdateCredentials(updated)
+      if (ok) {
+        setCurrentPassword('')
+        setUsernameDraft(null)
+        setNewPassword('')
+        setConfirmPassword('')
+        onNotify('success', 'Admin login credentials updated & synced.')
+      }
+    } finally {
+      setBusyAction('')
     }
   }
 
@@ -135,6 +162,7 @@ export default function Settings({
       products,
       sales,
       expenses,
+      invoiceSequences,
       settings,
       credentials,
     })
@@ -158,29 +186,41 @@ export default function Settings({
     reader.readAsText(file)
   }
 
-  const confirmRestoreBackup = () => {
-    if (!pendingBackupText) return
+  const confirmRestoreBackup = async () => {
+    if (!pendingBackupText || busyAction) return
+    const text = pendingBackupText
+    setBusyAction('restore')
     try {
-      const restored = parseAndRestoreBackup(pendingBackupText)
-      onRestoreBackup(restored)
-      setBilledByInput(restored.settings.defaultBilledBy || 'sanu')
-      setNewUsername(restored.credentials.username || 'sanu')
-      setPendingBackupText('')
-      onNotify('success', 'Backup restored successfully!')
-    } catch (err) {
-      setPendingBackupText('')
-      onNotify('error', err?.message || 'Invalid backup JSON file.')
+      const res = await onRestoreBackup(text)
+      if (res.ok) {
+        setBilledByDraft(null)
+        setUsernameDraft(null)
+        setPendingBackupText('')
+        onNotify('success', 'Backup restored & synced to cloud!')
+      } else {
+        setPendingBackupText('')
+        onNotify('error', res.error || 'Invalid backup JSON file.')
+      }
+    } finally {
+      setBusyAction('')
     }
   }
 
-  const confirmDeleteAllData = () => {
-    const cleared = clearAllBusinessData()
-    onDeleteAllData(cleared)
-    setDangerModalOpen(false)
-    onNotify(
-      'success',
-      'All products, sales history, expenses, and invoice counters have been deleted.'
-    )
+  const confirmDeleteAllData = async () => {
+    if (busyAction) return
+    setBusyAction('wipe')
+    try {
+      const ok = await onDeleteAllData()
+      if (ok) {
+        setDangerModalOpen(false)
+        onNotify(
+          'success',
+          'All products, sales history, expenses, and invoice counters have been deleted from Supabase.'
+        )
+      }
+    } finally {
+      setBusyAction('')
+    }
   }
 
   const isDark = theme === 'dark'
@@ -235,7 +275,7 @@ export default function Settings({
               Shop Logo &amp; Details
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Displayed on the Login screen, Header, and every generated Invoice PNG.
+              Synced across all devices via Supabase and rendered on every Invoice PNG.
             </p>
           </div>
 
@@ -263,16 +303,22 @@ export default function Settings({
                 />
                 <button
                   type="button"
+                  disabled={Boolean(busyAction) || isSaving}
                   onClick={() => logoInputRef.current?.click()}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 active:scale-95 text-white text-xs sm:text-sm font-semibold transition-all"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-50 active:scale-95 text-white text-xs sm:text-sm font-semibold transition-all"
                 >
-                  <ImagePlus className="w-4 h-4" />
+                  {busyAction === 'logo' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ImagePlus className="w-4 h-4" />
+                  )}
                   Upload New Logo
                 </button>
                 <button
                   type="button"
+                  disabled={Boolean(busyAction) || isSaving}
                   onClick={handleResetLogo}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 active:scale-95 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition-all"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 active:scale-95 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition-all"
                 >
                   <RotateCcw className="w-4 h-4" />
                   Reset Default
@@ -292,16 +338,21 @@ export default function Settings({
                 <input
                   type="text"
                   value={billedByInput}
-                  onChange={(e) => setBilledByInput(e.target.value)}
+                  onChange={(e) => setBilledByDraft(e.target.value)}
                   placeholder="e.g., sanu"
                   className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-royal"
                 />
               </div>
               <button
                 type="submit"
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-royal hover:bg-royal-700 active:scale-95 text-white text-sm font-semibold transition-all shrink-0"
+                disabled={Boolean(busyAction) || isSaving}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-royal hover:bg-royal-700 disabled:opacity-50 active:scale-95 text-white text-sm font-semibold transition-all shrink-0"
               >
-                <Save className="w-4 h-4" />
+                {busyAction === 'staff' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
                 Save Name
               </button>
             </div>
@@ -347,7 +398,7 @@ export default function Settings({
                 <input
                   type="text"
                   value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
+                  onChange={(e) => setUsernameDraft(e.target.value)}
                   placeholder="Admin username"
                   className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-royal"
                 />
@@ -383,9 +434,14 @@ export default function Settings({
 
               <button
                 type="submit"
-                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 active:scale-95 text-white text-sm font-semibold transition-all"
+                disabled={Boolean(busyAction) || isSaving}
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-50 active:scale-95 text-white text-sm font-semibold transition-all"
               >
-                <Save className="w-4 h-4" />
+                {busyAction === 'creds' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
                 Update Credentials
               </button>
             </form>
@@ -398,7 +454,7 @@ export default function Settings({
                 Data Backup &amp; Restore
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Save or restore all inventory ({products.length} items), sales ({sales.length} bills),
+                Export or restore all inventory ({products.length} items), sales ({sales.length} bills),
                 expenses ({expenses.length}), invoice sequences, staff name, and shop logo.
               </p>
             </div>
@@ -422,10 +478,15 @@ export default function Settings({
               />
               <button
                 type="button"
+                disabled={Boolean(busyAction) || isSaving}
                 onClick={() => backupInputRef.current?.click()}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-95 text-slate-800 dark:text-slate-100 text-sm font-semibold transition-all"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 active:scale-95 text-slate-800 dark:text-slate-100 text-sm font-semibold transition-all"
               >
-                <Upload className="w-4 h-4" />
+                {busyAction === 'restore' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
                 Restore / Import Backup
               </button>
             </div>
@@ -449,16 +510,16 @@ export default function Settings({
             </div>
             <p className="text-xs sm:text-sm text-rose-800/90 dark:text-rose-300/90 mt-1 max-w-2xl leading-relaxed">
               Permanently deletes all saved products, sales history, expenses, and invoice counters
-              from this browser. Your admin login credentials remain intact. Export a JSON backup
-              first if you want to keep a copy.
+              from Supabase across all devices. Your admin login credentials remain intact.
             </p>
           </div>
         </div>
 
         <button
           type="button"
+          disabled={Boolean(busyAction) || isSaving}
           onClick={() => setDangerModalOpen(true)}
-          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-sm font-bold shadow-sm transition-all shrink-0"
+          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 active:scale-95 text-white text-sm font-bold shadow-sm transition-all shrink-0"
         >
           <Trash2 className="w-4 h-4" />
           Delete All Data
@@ -469,19 +530,21 @@ export default function Settings({
       <ConfirmModal
         isOpen={Boolean(pendingBackupText)}
         title="Restore Backup Data?"
-        message="Restoring this backup will replace current data. Continue?"
-        confirmLabel="Restore Backup"
+        message="Restoring this backup will replace current cloud data for all connected devices. Continue?"
+        confirmLabel={busyAction === 'restore' ? 'Restoring...' : 'Restore Backup'}
         variant="primary"
         onConfirm={confirmRestoreBackup}
-        onCancel={() => setPendingBackupText('')}
+        onCancel={() => {
+          if (!busyAction) setPendingBackupText('')
+        }}
       />
 
       {/* Password-Protected Delete All Data Modal */}
       <ConfirmModal
         isOpen={dangerModalOpen}
         title="Delete All Business Data?"
-        message="This will permanently wipe all products, sales bills, expenses, and daily invoice counters. Type your current admin password to confirm."
-        confirmLabel="Delete All Data"
+        message="This will permanently wipe all products, sales bills, expenses, and daily invoice counters from Supabase. Type your current admin password to confirm."
+        confirmLabel={busyAction === 'wipe' ? 'Deleting...' : 'Delete All Data'}
         variant="danger"
         passwordPrompt={{
           label: 'Current Admin Password Required',
@@ -489,7 +552,9 @@ export default function Settings({
           expectedPassword: credentials.password,
         }}
         onConfirm={confirmDeleteAllData}
-        onCancel={() => setDangerModalOpen(false)}
+        onCancel={() => {
+          if (!busyAction) setDangerModalOpen(false)
+        }}
       />
     </div>
   )
