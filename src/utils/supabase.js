@@ -27,7 +27,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const OLD_SVG_LOGO_PREFIX =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmci'
 
-const SETTINGS_KEYS = {
+export const SETTINGS_KEYS = {
   SHOP: 'shop_settings',
   AUTH: 'admin_credentials',
   INVOICE_SEQ: 'invoice_sequences',
@@ -497,5 +497,3 @@ export async function restoreBackupToDb(jsonText, fallbackSettings, fallbackCred
     invoiceSequences: restoredSequences,
   }
 }
-
-export { SETTINGS_KEYS }
