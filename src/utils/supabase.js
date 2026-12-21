@@ -62,11 +62,11 @@ export function fromDbProduct(row) {
 
 function toDbProduct(item, includeId = false) {
   const payload = {
-    name: String(item.name || '').trim(),
+    name: String(item.name || 'Unnamed Item').trim() || 'Unnamed Item',
     sku: String(item.sku || '').trim(),
     price: Math.max(0, Number(item.price) || 0),
     qty: Math.max(0, Math.floor(Number(item.qty) || 0)),
-    low: Math.max(0, Math.floor(Number(item.lowStockLimit ?? DEFAULT_LOW_STOCK_LIMIT))),
+    low: Math.max(0, Math.floor(Number(item.lowStockLimit ?? DEFAULT_LOW_STOCK_LIMIT) || 0)),
   }
   if (includeId) {
     payload.id = ensureUuid(item.id)
@@ -83,6 +83,9 @@ export function fromDbSale(row) {
   const paymentStatus = String(row.pay_status || 'Cleared / Settled')
   const isSettled = paymentStatus === 'Cleared / Settled'
   const paidAmount = isSettled ? grandTotal : 0
+  const discountType = row.dtype === 'percent' ? 'percent' : 'amount'
+  const discountAmount = Math.max(0, Number(row.disc) || 0)
+  const discountValue = Math.max(0, Number(row.dval ?? discountAmount) || 0)
 
   return {
     id: String(row.id),
@@ -97,9 +100,9 @@ export function fromDbSale(row) {
     paymentStatus,
     items: Array.isArray(row.items) ? row.items : [],
     subtotal: Math.max(0, Number(row.sub) || 0),
-    discountType: 'amount',
-    discountValue: Math.max(0, Number(row.disc) || 0),
-    discountAmount: Math.max(0, Number(row.disc) || 0),
+    discountType,
+    discountValue,
+    discountAmount,
     grandTotal,
     paidAmount,
     balanceDue: Math.max(0, grandTotal - paidAmount),
@@ -109,18 +112,24 @@ export function fromDbSale(row) {
 function toDbSale(bill, includeId = true) {
   const timeIso = bill.createdAt || new Date().toISOString()
   const ymd = String(bill.dateKey || getLocalDateParts(timeIso).isoDate).slice(0, 10)
+  const dtype = bill.discountType === 'percent' ? 'percent' : 'amount'
+  const disc = Math.max(0, Number(bill.discountAmount) || 0)
+  const dval = Math.max(0, Number(bill.discountValue ?? disc) || 0)
+
   const payload = {
     inv: String(bill.invoiceNo || ''),
     ymd,
     time: timeIso,
-    customer: String(bill.customerName || 'Walk-in Customer'),
-    phone: String(bill.customerPhone || ''),
+    customer: String(bill.customerName || '').trim() || 'Walk-in Customer',
+    phone: String(bill.customerPhone || '').trim(),
     mode: String(bill.paymentMode || 'UPI'),
-    billed_by: String(bill.billedBy || 'sanu'),
+    billed_by: String(bill.billedBy || '').trim() || 'sanu',
     pay_status: String(bill.paymentStatus || 'Cleared / Settled'),
     items: Array.isArray(bill.items) ? bill.items : [],
     sub: Math.max(0, Number(bill.subtotal) || 0),
-    disc: Math.max(0, Number(bill.discountAmount) || 0),
+    disc,
+    dtype,
+    dval,
     grand: Math.max(0, Number(bill.grandTotal) || 0),
   }
   if (includeId) {
@@ -142,7 +151,7 @@ export function fromDbExpense(row) {
 
 function toDbExpense(exp, includeId = true) {
   const payload = {
-    title: String(exp.title || '').trim(),
+    title: String(exp.title || 'Expense').trim() || 'Expense',
     amount: Math.max(0, Number(exp.amount) || 0),
     cat: String(exp.category || 'Misc'),
     date: String(exp.date || getLocalDateParts().isoDate).slice(0, 10),
