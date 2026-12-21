@@ -77,6 +77,8 @@ function toDbProduct(item, includeId = false) {
 export function fromDbSale(row) {
   const createdAt = row.time || row.created_at || new Date().toISOString()
   const parts = getLocalDateParts(createdAt)
+  const dateKey = row.ymd ? String(row.ymd).slice(0, 10) : parts.isoDate
+  const monthKey = dateKey.slice(0, 7)
   const grandTotal = Math.max(0, Number(row.grand) || 0)
   const paymentStatus = String(row.pay_status || 'Cleared / Settled')
   const isSettled = paymentStatus === 'Cleared / Settled'
@@ -86,8 +88,8 @@ export function fromDbSale(row) {
     id: String(row.id),
     invoiceNo: String(row.inv || ''),
     createdAt,
-    dateKey: parts.isoDate,
-    monthKey: parts.monthKey,
+    dateKey,
+    monthKey,
     customerName: String(row.customer || 'Walk-in Customer'),
     customerPhone: String(row.phone || ''),
     paymentMode: String(row.mode || 'UPI'),
@@ -105,9 +107,12 @@ export function fromDbSale(row) {
 }
 
 function toDbSale(bill, includeId = true) {
+  const timeIso = bill.createdAt || new Date().toISOString()
+  const ymd = String(bill.dateKey || getLocalDateParts(timeIso).isoDate).slice(0, 10)
   const payload = {
     inv: String(bill.invoiceNo || ''),
-    time: bill.createdAt || new Date().toISOString(),
+    ymd,
+    time: timeIso,
     customer: String(bill.customerName || 'Walk-in Customer'),
     phone: String(bill.customerPhone || ''),
     mode: String(bill.paymentMode || 'UPI'),
