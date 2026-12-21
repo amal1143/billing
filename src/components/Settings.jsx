@@ -533,6 +533,7 @@ export default function Settings({
         message="Restoring this backup will replace current cloud data for all connected devices. Continue?"
         confirmLabel={busyAction === 'restore' ? 'Restoring...' : 'Restore Backup'}
         variant="primary"
+        isBusy={busyAction === 'restore'}
         onConfirm={confirmRestoreBackup}
         onCancel={() => {
           if (!busyAction) setPendingBackupText('')
@@ -546,6 +547,7 @@ export default function Settings({
         message="This will permanently wipe all products, sales bills, expenses, and daily invoice counters from Supabase. Type your current admin password to confirm."
         confirmLabel={busyAction === 'wipe' ? 'Deleting...' : 'Delete All Data'}
         variant="danger"
+        isBusy={busyAction === 'wipe'}
         passwordPrompt={{
           label: 'Current Admin Password Required',
           placeholder: 'Type current password to confirm reset',

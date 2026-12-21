@@ -498,10 +498,13 @@ export default function Inventory({
               }? This action cannot be undone.`
             : ''
         }
-        confirmLabel="Delete Product"
+        confirmLabel={submitting ? 'Deleting...' : 'Delete Product'}
         variant="danger"
+        isBusy={submitting}
         onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
+        onCancel={() => {
+          if (!submitting) setDeleteTarget(null)
+        }}
       />
     </div>
   )

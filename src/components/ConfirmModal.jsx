@@ -7,6 +7,7 @@ function ConfirmModalContent({
   confirmLabel,
   cancelLabel,
   variant,
+  isBusy,
   passwordPrompt,
   onConfirm,
   onCancel,
@@ -17,15 +18,16 @@ function ConfirmModalContent({
 
   useEffect(() => {
     const handleKey = (e) => {
-      if (e.key === 'Escape') onCancel()
+      if (e.key === 'Escape' && !isBusy) onCancel()
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [onCancel])
+  }, [isBusy, onCancel])
 
   const isDanger = variant === 'danger'
 
   const handleConfirmClick = () => {
+    if (isBusy) return
     if (passwordPrompt) {
       if (!typedPassword) {
         setPasswordError('Please enter your current admin password.')
@@ -142,15 +144,17 @@ function ConfirmModalContent({
         <div className="shrink-0 px-5 pt-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5">
           <button
             type="button"
+            disabled={isBusy}
             onClick={onCancel}
-            className="flex-1 sm:flex-none min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 active:scale-95 transition-all"
+            className="flex-1 sm:flex-none min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 active:scale-95 transition-all"
           >
             {cancelLabel}
           </button>
           <button
             type="button"
+            disabled={isBusy}
             onClick={handleConfirmClick}
-            className={`flex-1 sm:flex-none min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xs active:scale-95 transition-all ${
+            className={`flex-1 sm:flex-none min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xs disabled:opacity-50 active:scale-95 transition-all ${
               isDanger ? 'bg-red-600 hover:bg-red-700' : 'bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700'
             }`}
           >
@@ -169,6 +173,7 @@ export default function ConfirmModal({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   variant = 'danger',
+  isBusy = false,
   passwordPrompt = null,
   onConfirm,
   onCancel,
@@ -182,6 +187,7 @@ export default function ConfirmModal({
       confirmLabel={confirmLabel}
       cancelLabel={cancelLabel}
       variant={variant}
+      isBusy={isBusy}
       passwordPrompt={passwordPrompt}
       onConfirm={onConfirm}
       onCancel={onCancel}

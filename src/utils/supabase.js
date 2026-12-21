@@ -293,20 +293,38 @@ export async function createSaleAndDeductStock(bill, currentProducts, currentSeq
 
   if (saleErr) throw saleErr
 
-  // Deduct stock per sold product
+  // Deduct stock per sold product using latest DB quantities to prevent multi-device overwrites
   const qtyByProductId = new Map()
   for (const line of bill.items || []) {
+    if (!line?.productId) continue
     qtyByProductId.set(
       line.productId,
       (qtyByProductId.get(line.productId) || 0) + (Number(line.qty) || 0)
     )
   }
 
+  const soldProductIds = Array.from(qtyByProductId.keys())
+  const latestQtyMap = new Map()
+  if (soldProductIds.length > 0) {
+    const { data: freshRows, error: freshErr } = await supabase
+      .from('products')
+      .select('id, qty')
+      .in('id', soldProductIds)
+    if (!freshErr && Array.isArray(freshRows)) {
+      for (const row of freshRows) {
+        latestQtyMap.set(String(row.id), Math.max(0, Math.floor(Number(row.qty) || 0)))
+      }
+    }
+  }
+
   const stockUpdates = []
   for (const [productId, soldQty] of qtyByProductId.entries()) {
-    const existing = currentProducts.find((p) => p.id === productId)
-    if (!existing) continue
-    const nextQty = Math.max(0, existing.qty - soldQty)
+    const fallbackProduct = currentProducts.find((p) => p.id === productId)
+    const baseQty = latestQtyMap.has(productId)
+      ? latestQtyMap.get(productId)
+      : fallbackProduct?.qty
+    if (baseQty === undefined) continue
+    const nextQty = Math.max(0, baseQty - soldQty)
     stockUpdates.push(
       supabase
         .from('products')
@@ -324,8 +342,21 @@ export async function createSaleAndDeductStock(bill, currentProducts, currentSeq
     if (res.data) updatedProducts.push(fromDbProduct(res.data))
   }
 
-  // Persist daily invoice sequence counter in settings
-  const nextSequences = { ...currentSequences }
+  // Merge & persist daily invoice sequence counter in settings safely across devices
+  let nextSequences = { ...currentSequences }
+  const { data: seqRow } = await supabase
+    .from('settings')
+    .select('value')
+    .eq('key', SETTINGS_KEYS.INVOICE_SEQ)
+    .maybeSingle()
+
+  if (seqRow?.value) {
+    const dbSeq = normalizeInvoiceSequences(seqRow.value)
+    for (const [k, v] of Object.entries(dbSeq)) {
+      nextSequences[k] = Math.max(nextSequences[k] || 0, v)
+    }
+  }
+
   const match = String(bill.invoiceNo || '').match(/^INV-(\d{8})-(\d+)$/)
   if (match) {
     const [, compactDate, seqStr] = match

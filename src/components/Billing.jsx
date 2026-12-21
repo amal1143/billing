@@ -107,11 +107,13 @@ export default function Billing({
     const rawVal = Math.max(0, Number(discountInput) || 0)
 
     let discountAmount = 0
+    let clampedValue = 0
     if (discountType === 'percent') {
-      const clampedPct = Math.min(100, rawVal)
-      discountAmount = (subtotal * clampedPct) / 100
+      clampedValue = Math.min(100, rawVal)
+      discountAmount = (subtotal * clampedValue) / 100
     } else {
-      discountAmount = Math.min(subtotal, rawVal)
+      clampedValue = Math.min(subtotal, rawVal)
+      discountAmount = clampedValue
     }
 
     discountAmount = Math.round(discountAmount * 100) / 100
@@ -119,7 +121,7 @@ export default function Billing({
 
     return {
       subtotal,
-      discountValue: rawVal,
+      discountValue: clampedValue,
       discountAmount,
       grandTotal,
       totalItems: cart.reduce((sum, item) => sum + item.qty, 0),

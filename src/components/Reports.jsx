@@ -686,10 +686,13 @@ export default function Reports({
             ? `Remove "${deleteExpenseTarget.title}" (${formatMoney(deleteExpenseTarget.amount)}) from expenses?`
             : ''
         }
-        confirmLabel="Delete Expense"
+        confirmLabel={submittingExp ? 'Deleting...' : 'Delete Expense'}
         variant="danger"
+        isBusy={submittingExp}
         onConfirm={confirmDeleteExpense}
-        onCancel={() => setDeleteExpenseTarget(null)}
+        onCancel={() => {
+          if (!submittingExp) setDeleteExpenseTarget(null)
+        }}
       />
     </div>
   )

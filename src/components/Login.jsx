@@ -1,27 +1,45 @@
 import { useState } from 'react'
-import { AlertCircle, Eye, EyeOff, Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react'
+import { AlertCircle, Eye, EyeOff, Loader2, Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react'
 import { SHOP_INFO } from '../data/defaultData'
 
-export default function Login({ logo, credentials, theme, onToggleTheme, onLoginSuccess }) {
+export default function Login({
+  logo,
+  credentials,
+  theme,
+  onToggleTheme,
+  onVerifyCredentials,
+  onLoginSuccess,
+}) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
   const [showPassword, setShowPassword] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const [checking, setChecking] = useState(false)
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
+    if (checking) return
     const trimmedUser = username.trim()
     if (!trimmedUser || !password) {
       setErrorMsg('Please enter both username and password.')
       return
     }
 
-    if (trimmedUser === credentials.username && password === credentials.password) {
-      setErrorMsg('')
-      onLoginSuccess(rememberMe)
-    } else {
-      setErrorMsg('Invalid username or password. Please check your credentials and try again.')
+    setChecking(true)
+    try {
+      const isValid = onVerifyCredentials
+        ? await onVerifyCredentials(trimmedUser, password)
+        : trimmedUser === credentials.username && password === credentials.password
+
+      if (isValid) {
+        setErrorMsg('')
+        onLoginSuccess(rememberMe)
+      } else {
+        setErrorMsg('Invalid username or password. Please check your credentials and try again.')
+      }
+    } finally {
+      setChecking(false)
     }
   }
 
@@ -146,9 +164,11 @@ export default function Login({ logo, credentials, theme, onToggleTheme, onLogin
 
             <button
               type="submit"
-              className="w-full min-h-[48px] mt-1 py-3 px-4 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 active:scale-95 text-white font-semibold text-base shadow-soft transition-all"
+              disabled={checking}
+              className="w-full min-h-[48px] mt-1 py-3 px-4 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-60 active:scale-95 text-white font-semibold text-base shadow-soft inline-flex items-center justify-center gap-2 transition-all"
             >
-              Sign In to POS
+              {checking && <Loader2 className="w-4 h-4 animate-spin" />}
+              {checking ? 'Signing In...' : 'Sign In to POS'}
             </button>
           </form>
         </div>

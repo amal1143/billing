@@ -272,6 +272,17 @@ export default function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'settings' },
         (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedKey = payload.old?.key
+            if (deletedKey === SETTINGS_KEYS.SHOP) {
+              setSettings({ ...DEFAULT_SETTINGS })
+            } else if (deletedKey === SETTINGS_KEYS.AUTH) {
+              setCredentials({ ...DEFAULT_CREDENTIALS })
+            } else if (deletedKey === SETTINGS_KEYS.INVOICE_SEQ) {
+              setInvoiceSequences({})
+            }
+            return
+          }
           if (!payload.new) return
           const { key, value } = payload.new
           if (key === SETTINGS_KEYS.SHOP) {
@@ -294,6 +305,24 @@ export default function App() {
   const stockAlertCount = useMemo(() => {
     return products.filter((p) => p.qty <= p.lowStockLimit).length
   }, [products])
+
+  const handleVerifyCredentials = async (enteredUser, enteredPass) => {
+    if (enteredUser === credentials.username && enteredPass === credentials.password) {
+      return true
+    }
+    try {
+      const bundle = await fetchSettingsBundle()
+      setSettings(bundle.settings)
+      setCredentials(bundle.credentials)
+      setInvoiceSequences(bundle.invoiceSequences)
+      return (
+        enteredUser === bundle.credentials.username &&
+        enteredPass === bundle.credentials.password
+      )
+    } catch {
+      return false
+    }
+  }
 
   const handleLoginSuccess = (rememberMe) => {
     setSessionAuthenticated(rememberMe)
@@ -490,6 +519,7 @@ export default function App() {
           credentials={credentials}
           theme={theme}
           onToggleTheme={handleToggleTheme}
+          onVerifyCredentials={handleVerifyCredentials}
           onLoginSuccess={handleLoginSuccess}
         />
         <Toast toasts={toasts} onDismiss={dismissToast} />
