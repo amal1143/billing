@@ -1,8 +1,6 @@
 import { SHOP_INFO } from '../data/defaultData'
 
 const STORAGE_KEYS = {
-  AUTH_SESSION: 'km_auth',
-  REMEMBER_SESSION: 'km_rem',
   THEME: 'km_pos_theme',
 }
 
@@ -17,15 +15,6 @@ function safeStorageGet(storage, key) {
 function safeStorageSet(storage, key, value) {
   try {
     storage.setItem(key, value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function safeStorageRemove(storage, key) {
-  try {
-    storage.removeItem(key)
     return true
   } catch {
     return false
@@ -96,30 +85,6 @@ export function saveTheme(theme) {
   }
 }
 
-export function isSessionAuthenticated() {
-  const sessionFlag = safeStorageGet(sessionStorage, STORAGE_KEYS.AUTH_SESSION)
-  const localAuthFlag = safeStorageGet(localStorage, STORAGE_KEYS.AUTH_SESSION)
-  const rememberFlag = safeStorageGet(localStorage, STORAGE_KEYS.REMEMBER_SESSION)
-  return sessionFlag === 'true' || (localAuthFlag === 'true' && rememberFlag === 'true')
-}
-
-export function setSessionAuthenticated(rememberMe) {
-  safeStorageSet(sessionStorage, STORAGE_KEYS.AUTH_SESSION, 'true')
-  if (rememberMe) {
-    safeStorageSet(localStorage, STORAGE_KEYS.AUTH_SESSION, 'true')
-    safeStorageSet(localStorage, STORAGE_KEYS.REMEMBER_SESSION, 'true')
-  } else {
-    safeStorageRemove(localStorage, STORAGE_KEYS.AUTH_SESSION)
-    safeStorageRemove(localStorage, STORAGE_KEYS.REMEMBER_SESSION)
-  }
-}
-
-export function clearSessionAuthenticated() {
-  safeStorageRemove(sessionStorage, STORAGE_KEYS.AUTH_SESSION)
-  safeStorageRemove(localStorage, STORAGE_KEYS.AUTH_SESSION)
-  safeStorageRemove(localStorage, STORAGE_KEYS.REMEMBER_SESSION)
-}
-
 export function getNextInvoiceNumber(sales = [], invoiceSequences = {}) {
   const { compactDate } = getLocalDateParts()
   const prefix = `INV-${compactDate}-`
@@ -145,12 +110,11 @@ export function exportBackupJson({
   expenses,
   invoiceSequences,
   settings,
-  credentials,
 }) {
   const { isoDate } = getLocalDateParts()
   const payload = {
     app: SHOP_INFO.name,
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     data: {
       products,
@@ -158,7 +122,6 @@ export function exportBackupJson({
       expenses,
       invoiceSequences: invoiceSequences || {},
       settings,
-      credentials,
     },
   }
 

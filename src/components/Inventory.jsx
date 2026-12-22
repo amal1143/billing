@@ -117,15 +117,15 @@ export default function Inventory({
       setFormError('Product name is required.')
       return
     }
-    if (formValues.price === '' || Number.isNaN(price) || price < 0) {
-      setFormError('Selling price must be 0 or greater.')
+    if (formValues.price === '' || !Number.isFinite(price) || price < 0) {
+      setFormError('Selling price must be a valid non-negative number.')
       return
     }
-    if (formValues.qty === '' || Number.isNaN(qty) || qty < 0 || !Number.isInteger(qty)) {
-      setFormError('Current stock quantity must be a whole number (0 or more).')
+    if (formValues.qty === '' || !Number.isFinite(qty) || qty <= 0 || !Number.isInteger(qty)) {
+      setFormError('Stock quantity must be a whole number greater than 0.')
       return
     }
-    if (Number.isNaN(lowStockLimit) || lowStockLimit < 0 || !Number.isInteger(lowStockLimit)) {
+    if (!Number.isFinite(lowStockLimit) || lowStockLimit < 0 || !Number.isInteger(lowStockLimit)) {
       setFormError('Low stock alert limit must be a whole number (0 or more).')
       return
     }
@@ -436,7 +436,7 @@ export default function Inventory({
                     <input
                       type="number"
                       inputMode="numeric"
-                      min="0"
+                      min="1"
                       step="1"
                       value={formValues.qty}
                       onChange={(e) => setFormValues({ ...formValues, qty: e.target.value })}

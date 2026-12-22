@@ -19,18 +19,8 @@ import Login from './components/Login'
 import Reports from './components/Reports'
 import Settings from './components/Settings'
 import Toast from './components/Toast'
-import {
-  DEFAULT_CREDENTIALS,
-  DEFAULT_SETTINGS,
-  SHOP_INFO,
-} from './data/defaultData'
-import {
-  clearSessionAuthenticated,
-  isSessionAuthenticated,
-  loadTheme,
-  saveTheme,
-  setSessionAuthenticated,
-} from './utils/storage'
+import { DEFAULT_SETTINGS, SHOP_INFO } from './data/defaultData'
+import { loadTheme, saveTheme } from './utils/storage'
 import {
   SETTINGS_KEYS,
   clearAllBusinessDataInDb,
@@ -38,20 +28,21 @@ import {
   deleteExpenseById,
   deleteProductById,
   fetchAllPosData,
-  fetchSettingsBundle,
   fromDbExpense,
   fromDbProduct,
   fromDbSale,
   insertExpense,
   insertProduct,
-  normalizeCredentials,
   normalizeInvoiceSequences,
   normalizeShopSettings,
   restoreBackupToDb,
-  saveCredentialsToDb,
   saveShopSettingsToDb,
+  signInWithEmail,
+  signOutAuth,
   supabase,
+  updateAuthPassword,
   updateProductById,
+  verifyAuthPassword,
 } from './utils/supabase'
 
 const NAV_TABS = [
@@ -72,7 +63,7 @@ function getErrorText(err, fallback) {
 }
 
 export default function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => isSessionAuthenticated())
+  const [authState, setAuthState] = useState({ checking: true, session: null })
   const [activeTab, setActiveTab] = useState('billing')
   const [theme, setTheme] = useState(() => loadTheme())
 
@@ -81,7 +72,6 @@ export default function App() {
   const [expenses, setExpenses] = useState([])
   const [invoiceSequences, setInvoiceSequences] = useState({})
   const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS }))
-  const [credentials, setCredentials] = useState(() => ({ ...DEFAULT_CREDENTIALS }))
 
   const [cloudStatus, setCloudStatus] = useState({ loaded: false, error: '', retrying: false })
   const [pendingOpsCount, setPendingOpsCount] = useState(0)
@@ -89,6 +79,10 @@ export default function App() {
   const [invoiceModalBill, setInvoiceModalBill] = useState(null)
   const [toasts, setToasts] = useState([])
   const toastTimersRef = useRef(new Map())
+
+  const session = authState.session
+  const isAuthenticated = Boolean(session?.user)
+  const userEmail = session?.user?.email || ''
 
   useEffect(() => {
     saveTheme(theme)
@@ -101,6 +95,42 @@ export default function App() {
         clearTimeout(timerId)
       }
       timersMap.clear()
+    }
+  }, [])
+
+  // Check active Supabase Auth session and subscribe to auth changes
+  useEffect(() => {
+    let active = true
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return
+        setAuthState({ checking: false, session: data?.session || null })
+      })
+      .catch(() => {
+        if (!active) return
+        setAuthState({ checking: false, session: null })
+      })
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return
+      setAuthState({ checking: false, session: nextSession || null })
+      if (!nextSession) {
+        setProducts([])
+        setSales([])
+        setExpenses([])
+        setInvoiceSequences({})
+        setInvoiceModalBill(null)
+        setCloudStatus({ loaded: false, error: '', retrying: false })
+      }
+    })
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
     }
   }, [])
 
@@ -136,31 +166,11 @@ export default function App() {
     }
   }, [])
 
-  // Fetch settings & credentials before login so Login screen shows latest logo & validates against cloud credentials
-  useEffect(() => {
-    if (isAuthenticated) return undefined
-    let cancelled = false
-    fetchSettingsBundle()
-      .then((bundle) => {
-        if (cancelled) return
-        setSettings(bundle.settings)
-        setCredentials(bundle.credentials)
-        setInvoiceSequences(bundle.invoiceSequences)
-      })
-      .catch(() => {
-        // Fallback to default credentials/logo if offline on login screen
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [isAuthenticated])
-
   const applyCloudSnapshot = useCallback((data) => {
     setProducts(data.products)
     setSales(data.sales)
     setExpenses(data.expenses)
     setSettings(data.settings)
-    setCredentials(data.credentials)
     setInvoiceSequences(data.invoiceSequences)
   }, [])
 
@@ -276,8 +286,6 @@ export default function App() {
             const deletedKey = payload.old?.key
             if (deletedKey === SETTINGS_KEYS.SHOP) {
               setSettings({ ...DEFAULT_SETTINGS })
-            } else if (deletedKey === SETTINGS_KEYS.AUTH) {
-              setCredentials({ ...DEFAULT_CREDENTIALS })
             } else if (deletedKey === SETTINGS_KEYS.INVOICE_SEQ) {
               setInvoiceSequences({})
             }
@@ -287,8 +295,6 @@ export default function App() {
           const { key, value } = payload.new
           if (key === SETTINGS_KEYS.SHOP) {
             setSettings(normalizeShopSettings(value))
-          } else if (key === SETTINGS_KEYS.AUTH) {
-            setCredentials(normalizeCredentials(value))
           } else if (key === SETTINGS_KEYS.INVOICE_SEQ) {
             setInvoiceSequences(normalizeInvoiceSequences(value))
           }
@@ -306,38 +312,43 @@ export default function App() {
     return products.filter((p) => p.qty <= p.lowStockLimit).length
   }, [products])
 
-  const handleVerifyCredentials = async (enteredUser, enteredPass) => {
-    if (enteredUser === credentials.username && enteredPass === credentials.password) {
-      return true
-    }
+  const handleSignIn = async (email, password) => {
     try {
-      const bundle = await fetchSettingsBundle()
-      setSettings(bundle.settings)
-      setCredentials(bundle.credentials)
-      setInvoiceSequences(bundle.invoiceSequences)
-      return (
-        enteredUser === bundle.credentials.username &&
-        enteredPass === bundle.credentials.password
-      )
-    } catch {
-      return false
+      const data = await signInWithEmail(email, password)
+      setAuthState({ checking: false, session: data?.session || null })
+      notify('success', `Welcome back to ${SHOP_INFO.name}!`)
+      return { ok: true }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || 'Invalid email or password.',
+      }
     }
   }
 
-  const handleLoginSuccess = (rememberMe) => {
-    setSessionAuthenticated(rememberMe)
-    setIsAuthenticated(true)
-    notify('success', `Welcome back to ${SHOP_INFO.name}!`)
+  const handleLogout = async () => {
+    try {
+      await signOutAuth()
+      notify('info', 'Signed out successfully.')
+    } catch (err) {
+      notify('error', getErrorText(err, 'Failed to sign out cleanly.'))
+    }
   }
 
-  const handleLogout = () => {
-    clearSessionAuthenticated()
-    setIsAuthenticated(false)
-    setInvoiceModalBill(null)
-    setProducts([])
-    setSales([])
-    setExpenses([])
-    setCloudStatus({ loaded: false, error: '', retrying: false })
+  const handleVerifyPassword = async (password) => {
+    return verifyAuthPassword(userEmail, password)
+  }
+
+  const handleUpdatePassword = async (newPassword) => {
+    return runWithSaving(async () => {
+      try {
+        await updateAuthPassword(newPassword)
+        return true
+      } catch (err) {
+        notify('error', getErrorText(err, 'Could not update account password.'))
+        return false
+      }
+    })
   }
 
   // Inventory CRUD (Supabase)
@@ -447,7 +458,7 @@ export default function App() {
     })
   }
 
-  // Settings, Credentials, Backup & Factory Reset (Supabase)
+  // Settings, Backup & Factory Reset (Supabase)
   const handleUpdateSettings = async (nextSettings) => {
     return runWithSaving(async () => {
       try {
@@ -461,28 +472,14 @@ export default function App() {
     })
   }
 
-  const handleUpdateCredentials = async (nextCreds) => {
-    return runWithSaving(async () => {
-      try {
-        await saveCredentialsToDb(nextCreds)
-        setCredentials(nextCreds)
-        return true
-      } catch (err) {
-        notify('error', getErrorText(err, 'Failed to update login credentials in Supabase.'))
-        return false
-      }
-    })
-  }
-
   const handleRestoreBackup = async (jsonText) => {
     return runWithSaving(async () => {
       try {
-        const restored = await restoreBackupToDb(jsonText, settings, credentials)
+        const restored = await restoreBackupToDb(jsonText, settings)
         setProducts(restored.products)
         setSales(restored.sales)
         setExpenses(restored.expenses)
         setSettings(restored.settings)
-        setCredentials(restored.credentials)
         setInvoiceSequences(restored.invoiceSequences)
         return { ok: true, restored }
       } catch (err) {
@@ -511,16 +508,25 @@ export default function App() {
     })
   }
 
+  if (authState.checking) {
+    return (
+      <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 p-4">
+        <Loader2 className="w-8 h-8 animate-spin text-royal dark:text-blue-400" />
+        <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+          Checking authentication...
+        </p>
+      </div>
+    )
+  }
+
   if (!isAuthenticated) {
     return (
       <>
         <Login
           logo={settings.logo}
-          credentials={credentials}
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          onVerifyCredentials={handleVerifyCredentials}
-          onLoginSuccess={handleLoginSuccess}
+          onSignIn={handleSignIn}
         />
         <Toast toasts={toasts} onDismiss={dismissToast} />
       </>
@@ -709,7 +715,7 @@ export default function App() {
             {activeTab === 'settings' && (
               <Settings
                 settings={settings}
-                credentials={credentials}
+                userEmail={userEmail}
                 products={products}
                 sales={sales}
                 expenses={expenses}
@@ -718,7 +724,8 @@ export default function App() {
                 isSaving={pendingOpsCount > 0}
                 onToggleTheme={handleToggleTheme}
                 onUpdateSettings={handleUpdateSettings}
-                onUpdateCredentials={handleUpdateCredentials}
+                onVerifyPassword={handleVerifyPassword}
+                onUpdatePassword={handleUpdatePassword}
                 onRestoreBackup={handleRestoreBackup}
                 onDeleteAllData={handleDeleteAllData}
                 onNotify={notify}

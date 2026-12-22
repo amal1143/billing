@@ -5,6 +5,7 @@ import {
   ImagePlus,
   KeyRound,
   Loader2,
+  Mail,
   Moon,
   RotateCcw,
   Save,
@@ -20,7 +21,7 @@ import ConfirmModal from './ConfirmModal'
 
 export default function Settings({
   settings,
-  credentials,
+  userEmail,
   products,
   sales,
   expenses,
@@ -29,7 +30,8 @@ export default function Settings({
   isSaving,
   onToggleTheme,
   onUpdateSettings,
-  onUpdateCredentials,
+  onVerifyPassword,
+  onUpdatePassword,
   onRestoreBackup,
   onDeleteAllData,
   onNotify,
@@ -37,10 +39,8 @@ export default function Settings({
   const [billedByDraft, setBilledByDraft] = useState(null)
   const billedByInput = billedByDraft ?? (settings.defaultBilledBy || 'sanu')
 
-  // Credential change form
+  // Password change form (Supabase Auth)
   const [currentPassword, setCurrentPassword] = useState('')
-  const [usernameDraft, setUsernameDraft] = useState(null)
-  const newUsername = usernameDraft ?? (credentials.username || 'sanu')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
@@ -114,25 +114,18 @@ export default function Settings({
     }
   }
 
-  const handleUpdateCredentials = async (e) => {
+  const handleChangePassword = async (e) => {
     e.preventDefault()
     if (busyAction || isSaving) return
-    if (currentPassword !== credentials.password) {
-      onNotify('error', 'Current password is incorrect.')
+
+    if (!currentPassword) {
+      onNotify('warning', 'Please enter your current password.')
       return
     }
-
-    const trimmedUser = newUsername.trim()
-    if (!trimmedUser) {
-      onNotify('warning', 'New username cannot be empty.')
+    if (!newPassword || newPassword.length < 6) {
+      onNotify('warning', 'New password must be at least 6 characters.')
       return
     }
-
-    if (newPassword && newPassword.length < 4) {
-      onNotify('warning', 'New password must be at least 4 characters.')
-      return
-    }
-
     if (newPassword !== confirmPassword) {
       onNotify('error', 'New password and confirmation do not match.')
       return
@@ -140,17 +133,18 @@ export default function Settings({
 
     setBusyAction('creds')
     try {
-      const updated = {
-        username: trimmedUser,
-        password: newPassword || credentials.password,
+      const verifyRes = await onVerifyPassword(currentPassword)
+      if (!verifyRes?.ok) {
+        onNotify('error', verifyRes?.error || 'Current password is incorrect.')
+        return
       }
-      const ok = await onUpdateCredentials(updated)
+
+      const ok = await onUpdatePassword(newPassword)
       if (ok) {
         setCurrentPassword('')
-        setUsernameDraft(null)
         setNewPassword('')
         setConfirmPassword('')
-        onNotify('success', 'Admin login credentials updated & synced.')
+        onNotify('success', 'Account password updated successfully.')
       }
     } finally {
       setBusyAction('')
@@ -164,7 +158,6 @@ export default function Settings({
       expenses,
       invoiceSequences,
       settings,
-      credentials,
     })
     onNotify('success', 'JSON backup exported successfully.')
   }
@@ -194,7 +187,6 @@ export default function Settings({
       const res = await onRestoreBackup(text)
       if (res.ok) {
         setBilledByDraft(null)
-        setUsernameDraft(null)
         setPendingBackupText('')
         onNotify('success', 'Backup restored & synced to cloud!')
       } else {
@@ -361,29 +353,31 @@ export default function Settings({
 
         {/* Security & Backup Column */}
         <div className="space-y-5">
-          {/* Change Username / Password */}
+          {/* Change Password (Supabase Auth) */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-soft p-5 sm:p-6">
             <div className="flex items-center gap-2.5 mb-4">
               <div className="w-9 h-9 rounded-xl bg-royal-50 dark:bg-blue-950/60 text-royal dark:text-blue-400 flex items-center justify-center">
                 <KeyRound className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Change Login Credentials
+                  Account Password
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Requires current password for verification
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
+                  <Mail className="w-3 h-3 shrink-0" />
+                  {userEmail || 'Authenticated user'}
                 </p>
               </div>
             </div>
 
-            <form onSubmit={handleUpdateCredentials} className="space-y-3">
+            <form onSubmit={handleChangePassword} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
                   Current Password *
                 </label>
                 <input
                   type="password"
+                  autoComplete="current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="Enter current password"
@@ -391,39 +385,28 @@ export default function Settings({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  Username *
-                </label>
-                <input
-                  type="text"
-                  value={newUsername}
-                  onChange={(e) => setUsernameDraft(e.target.value)}
-                  placeholder="Admin username"
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-royal"
-                />
-              </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                    New Password
+                    New Password *
                   </label>
                   <input
                     type="password"
+                    autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Leave blank to keep same"
+                    placeholder="Min 6 characters"
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-royal"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                    Confirm New Password
+                    Confirm New Password *
                   </label>
                   <input
                     type="password"
+                    autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Confirm new password"
@@ -442,7 +425,7 @@ export default function Settings({
                 ) : (
                   <Save className="w-4 h-4" />
                 )}
-                Update Credentials
+                Update Password
               </button>
             </form>
           </div>
@@ -510,7 +493,7 @@ export default function Settings({
             </div>
             <p className="text-xs sm:text-sm text-rose-800/90 dark:text-rose-300/90 mt-1 max-w-2xl leading-relaxed">
               Permanently deletes all saved products, sales history, expenses, and invoice counters
-              from Supabase across all devices. Your admin login credentials remain intact.
+              from Supabase across all devices. Your Supabase Auth account remains intact.
             </p>
           </div>
         </div>
@@ -544,14 +527,14 @@ export default function Settings({
       <ConfirmModal
         isOpen={dangerModalOpen}
         title="Delete All Business Data?"
-        message="This will permanently wipe all products, sales bills, expenses, and daily invoice counters from Supabase. Type your current admin password to confirm."
+        message="This will permanently wipe all products, sales bills, expenses, and daily invoice counters from Supabase. Enter your account password to confirm."
         confirmLabel={busyAction === 'wipe' ? 'Deleting...' : 'Delete All Data'}
         variant="danger"
         isBusy={busyAction === 'wipe'}
         passwordPrompt={{
-          label: 'Current Admin Password Required',
-          placeholder: 'Type current password to confirm reset',
-          expectedPassword: credentials.password,
+          label: 'Account Password Required',
+          placeholder: 'Enter your login password to confirm',
+          verifyPassword: onVerifyPassword,
         }}
         onConfirm={confirmDeleteAllData}
         onCancel={() => {

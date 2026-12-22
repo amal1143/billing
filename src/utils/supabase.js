@@ -1,6 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
 import {
-  DEFAULT_CREDENTIALS,
   DEFAULT_LOGO,
   DEFAULT_LOW_STOCK_LIMIT,
   DEFAULT_SETTINGS,
@@ -15,6 +14,10 @@ if (!supabaseUrl || !supabaseAnonKey) {
 }
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+  },
   realtime: {
     params: {
       eventsPerSecond: 10,
@@ -29,7 +32,6 @@ const OLD_SVG_LOGO_PREFIX =
 
 export const SETTINGS_KEYS = {
   SHOP: 'shop_settings',
-  AUTH: 'admin_credentials',
   INVOICE_SEQ: 'invoice_sequences',
 }
 
@@ -46,6 +48,42 @@ function generateUuid() {
 
 function ensureUuid(id) {
   return typeof id === 'string' && UUID_REGEX.test(id) ? id : generateUuid()
+}
+
+// Supabase Auth Helpers
+export async function signInWithEmail(email, password) {
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: String(email || '').trim(),
+    password: String(password || ''),
+  })
+  if (error) throw error
+  return data
+}
+
+export async function signOutAuth() {
+  const { error } = await supabase.auth.signOut()
+  if (error) throw error
+}
+
+export async function verifyAuthPassword(email, password) {
+  if (!email || !password) {
+    return { ok: false, error: 'Password is required.' }
+  }
+  const { error } = await supabase.auth.signInWithPassword({
+    email: String(email).trim(),
+    password: String(password),
+  })
+  if (error) {
+    return { ok: false, error: 'Incorrect password.' }
+  }
+  return { ok: true, error: '' }
+}
+
+export async function updateAuthPassword(newPassword) {
+  const { error } = await supabase.auth.updateUser({
+    password: String(newPassword),
+  })
+  if (error) throw error
 }
 
 export function fromDbProduct(row) {
@@ -193,17 +231,6 @@ export function normalizeShopSettings(raw) {
   }
 }
 
-export function normalizeCredentials(raw) {
-  const parsed = parseSettingsValue(raw)
-  if (!parsed || typeof parsed !== 'object' || !parsed.username || !parsed.password) {
-    return { ...DEFAULT_CREDENTIALS }
-  }
-  return {
-    username: String(parsed.username),
-    password: String(parsed.password),
-  }
-}
-
 export function normalizeInvoiceSequences(raw) {
   const parsed = parseSettingsValue(raw)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
@@ -215,7 +242,7 @@ export function normalizeInvoiceSequences(raw) {
   return clean
 }
 
-// Fetch initial public settings (shop logo, default staff, login credentials, invoice sequences)
+// Fetch authenticated settings (shop logo, default staff, invoice sequences)
 export async function fetchSettingsBundle() {
   const { data, error } = await supabase.from('settings').select('key, value')
   if (error) throw error
@@ -227,7 +254,6 @@ export async function fetchSettingsBundle() {
 
   return {
     settings: normalizeShopSettings(map.get(SETTINGS_KEYS.SHOP)),
-    credentials: normalizeCredentials(map.get(SETTINGS_KEYS.AUTH)),
     invoiceSequences: normalizeInvoiceSequences(map.get(SETTINGS_KEYS.INVOICE_SEQ)),
   }
 }
@@ -250,7 +276,6 @@ export async function fetchAllPosData() {
     sales: (salesRes.data || []).map(fromDbSale),
     expenses: (expensesRes.data || []).map(fromDbExpense),
     settings: settingsBundle.settings,
-    credentials: settingsBundle.credentials,
     invoiceSequences: settingsBundle.invoiceSequences,
   }
 }
@@ -343,7 +368,7 @@ export async function createSaleAndDeductStock(bill, currentProducts, currentSeq
   }
 
   // Merge & persist daily invoice sequence counter in settings safely across devices
-  let nextSequences = { ...currentSequences }
+  const nextSequences = { ...currentSequences }
   const { data: seqRow } = await supabase
     .from('settings')
     .select('value')
@@ -390,7 +415,7 @@ export async function deleteExpenseById(expenseId) {
   if (error) throw error
 }
 
-// Settings / Credentials CRUD
+// Settings CRUD
 export async function upsertSettingKey(key, value) {
   const { error } = await supabase
     .from('settings')
@@ -402,11 +427,7 @@ export async function saveShopSettingsToDb(settings) {
   await upsertSettingKey(SETTINGS_KEYS.SHOP, settings)
 }
 
-export async function saveCredentialsToDb(credentials) {
-  await upsertSettingKey(SETTINGS_KEYS.AUTH, credentials)
-}
-
-// Delete all business data (products, sales, expenses, invoice sequences) while keeping credentials & shop settings
+// Delete all business data (products, sales, expenses, invoice sequences) while keeping shop settings & Auth session
 export async function clearAllBusinessDataInDb() {
   const [prodRes, salesRes, expRes] = await Promise.all([
     supabase.from('products').delete().neq('id', NIL_UUID),
@@ -429,7 +450,7 @@ export async function clearAllBusinessDataInDb() {
 }
 
 // Restore JSON backup into Supabase tables
-export async function restoreBackupToDb(jsonText, fallbackSettings, fallbackCredentials) {
+export async function restoreBackupToDb(jsonText, fallbackSettings) {
   const parsed = JSON.parse(jsonText)
   const source = parsed && typeof parsed === 'object' && parsed.data ? parsed.data : parsed
 
@@ -445,10 +466,8 @@ export async function restoreBackupToDb(jsonText, fallbackSettings, fallbackCred
     throw new Error('Backup file does not contain valid POS data.')
   }
 
-  // Wipe existing rows before restoring snapshot
   await clearAllBusinessDataInDb()
 
-  // Map old product IDs to restored UUIDs so sales line items stay consistent
   const idMap = new Map()
   const dbProducts = hasProducts
     ? source.products
@@ -511,10 +530,6 @@ export async function restoreBackupToDb(jsonText, fallbackSettings, fallbackCred
   const restoredSettings = source.settings
     ? normalizeShopSettings(source.settings)
     : fallbackSettings
-  const restoredCredentials =
-    source.credentials && source.credentials.username && source.credentials.password
-      ? normalizeCredentials(source.credentials)
-      : fallbackCredentials
 
   const restoredSequences = {}
   if (source.invoiceSequences && typeof source.invoiceSequences === 'object') {
@@ -529,7 +544,6 @@ export async function restoreBackupToDb(jsonText, fallbackSettings, fallbackCred
 
   await Promise.all([
     saveShopSettingsToDb(restoredSettings),
-    saveCredentialsToDb(restoredCredentials),
     upsertSettingKey(SETTINGS_KEYS.INVOICE_SEQ, restoredSequences),
   ])
 
@@ -538,7 +552,6 @@ export async function restoreBackupToDb(jsonText, fallbackSettings, fallbackCred
     sales: restoredSales,
     expenses: restoredExpenses,
     settings: restoredSettings,
-    credentials: restoredCredentials,
     invoiceSequences: restoredSequences,
   }
 }

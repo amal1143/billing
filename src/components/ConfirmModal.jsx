@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Eye, EyeOff, HelpCircle, Lock, X } from 'lucide-react'
+import { AlertTriangle, Eye, EyeOff, HelpCircle, Loader2, Lock, X } from 'lucide-react'
 
 function ConfirmModalContent({
   title,
@@ -15,27 +15,38 @@ function ConfirmModalContent({
   const [typedPassword, setTypedPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [passwordError, setPasswordError] = useState('')
+  const [verifying, setVerifying] = useState(false)
+
+  const busy = isBusy || verifying
 
   useEffect(() => {
     const handleKey = (e) => {
-      if (e.key === 'Escape' && !isBusy) onCancel()
+      if (e.key === 'Escape' && !busy) onCancel()
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [isBusy, onCancel])
+  }, [busy, onCancel])
 
   const isDanger = variant === 'danger'
 
-  const handleConfirmClick = () => {
-    if (isBusy) return
+  const handleConfirmClick = async () => {
+    if (busy) return
     if (passwordPrompt) {
       if (!typedPassword) {
-        setPasswordError('Please enter your current admin password.')
+        setPasswordError('Please enter your current password.')
         return
       }
-      if (typedPassword !== passwordPrompt.expectedPassword) {
-        setPasswordError('Incorrect password. Data was not deleted.')
-        return
+      if (typeof passwordPrompt.verifyPassword === 'function') {
+        setVerifying(true)
+        try {
+          const res = await passwordPrompt.verifyPassword(typedPassword)
+          if (!res?.ok) {
+            setPasswordError(res?.error || 'Incorrect password. Data was not deleted.')
+            return
+          }
+        } finally {
+          setVerifying(false)
+        }
       }
     }
     onConfirm()
@@ -47,7 +58,9 @@ function ConfirmModalContent({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
-      onClick={onCancel}
+      onClick={() => {
+        if (!busy) onCancel()
+      }}
     >
       <div
         className="animate-modal-in w-full sm:max-w-md max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
@@ -82,9 +95,10 @@ function ConfirmModalContent({
                 </h3>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={onCancel}
                   aria-label="Close modal"
-                  className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all"
+                  className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 active:scale-95 transition-all"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -144,7 +158,7 @@ function ConfirmModalContent({
         <div className="shrink-0 px-5 pt-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5">
           <button
             type="button"
-            disabled={isBusy}
+            disabled={busy}
             onClick={onCancel}
             className="flex-1 sm:flex-none min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 active:scale-95 transition-all"
           >
@@ -152,13 +166,14 @@ function ConfirmModalContent({
           </button>
           <button
             type="button"
-            disabled={isBusy}
+            disabled={busy}
             onClick={handleConfirmClick}
-            className={`flex-1 sm:flex-none min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xs disabled:opacity-50 active:scale-95 transition-all ${
+            className={`flex-1 sm:flex-none min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xs disabled:opacity-50 active:scale-95 transition-all ${
               isDanger ? 'bg-red-600 hover:bg-red-700' : 'bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700'
             }`}
           >
-            {confirmLabel}
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+            {verifying ? 'Verifying...' : confirmLabel}
           </button>
         </div>
       </div>

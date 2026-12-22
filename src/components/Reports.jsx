@@ -167,7 +167,7 @@ export default function Reports({
       onNotify('warning', 'Please enter an expense title.')
       return
     }
-    if (Number.isNaN(amount) || amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
       onNotify('warning', 'Please enter a valid expense amount greater than 0.')
       return
     }

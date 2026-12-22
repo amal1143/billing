@@ -1,45 +1,32 @@
 import { useState } from 'react'
-import { AlertCircle, Eye, EyeOff, Loader2, Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react'
+import { AlertCircle, Eye, EyeOff, Loader2, Lock, Mail, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { SHOP_INFO } from '../data/defaultData'
 
-export default function Login({
-  logo,
-  credentials,
-  theme,
-  onToggleTheme,
-  onVerifyCredentials,
-  onLoginSuccess,
-}) {
-  const [username, setUsername] = useState('')
+export default function Login({ logo, theme, onToggleTheme, onSignIn }) {
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [rememberMe, setRememberMe] = useState(true)
   const [showPassword, setShowPassword] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
-  const [checking, setChecking] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (checking) return
-    const trimmedUser = username.trim()
-    if (!trimmedUser || !password) {
-      setErrorMsg('Please enter both username and password.')
+    if (submitting) return
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail || !password) {
+      setErrorMsg('Please enter both email and password.')
       return
     }
 
-    setChecking(true)
+    setSubmitting(true)
+    setErrorMsg('')
     try {
-      const isValid = onVerifyCredentials
-        ? await onVerifyCredentials(trimmedUser, password)
-        : trimmedUser === credentials.username && password === credentials.password
-
-      if (isValid) {
-        setErrorMsg('')
-        onLoginSuccess(rememberMe)
-      } else {
-        setErrorMsg('Invalid username or password. Please check your credentials and try again.')
+      const result = await onSignIn(trimmedEmail, password)
+      if (!result?.ok) {
+        setErrorMsg(result?.error || 'Invalid email or password. Please try again.')
       }
     } finally {
-      setChecking(false)
+      setSubmitting(false)
     }
   }
 
@@ -77,7 +64,7 @@ export default function Login({
             </p>
             <span className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-royal-50 dark:bg-blue-950/60 text-royal dark:text-blue-300 border border-royal-100 dark:border-blue-900">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Admin POS &amp; Inventory Lock
+              Secured Supabase POS Login
             </span>
           </div>
 
@@ -92,27 +79,28 @@ export default function Login({
             </div>
           )}
 
-          {/* Login Form */}
+          {/* Login Form (Sign-In Only) */}
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label
-                htmlFor="login-username"
+                htmlFor="login-email"
                 className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5"
               >
-                Username
+                Email Address
               </label>
               <div className="relative">
-                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  id="login-username"
-                  type="text"
-                  autoComplete="username"
-                  value={username}
+                  id="login-email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={email}
                   onChange={(e) => {
-                    setUsername(e.target.value)
+                    setEmail(e.target.value)
                     if (errorMsg) setErrorMsg('')
                   }}
-                  placeholder="Enter admin username"
+                  placeholder="Enter admin email"
                   className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-base font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-royal focus:ring-2 focus:ring-royal/15 transition-all"
                 />
               </div>
@@ -150,25 +138,13 @@ export default function Login({
               </div>
             </div>
 
-            <label className="flex items-center gap-2.5 cursor-pointer select-none min-h-[44px]">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-5 h-5 rounded border-slate-300 dark:border-slate-700 text-royal focus:ring-royal/30"
-              />
-              <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                Remember me on this device
-              </span>
-            </label>
-
             <button
               type="submit"
-              disabled={checking}
-              className="w-full min-h-[48px] mt-1 py-3 px-4 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-60 active:scale-95 text-white font-semibold text-base shadow-soft inline-flex items-center justify-center gap-2 transition-all"
+              disabled={submitting}
+              className="w-full min-h-[48px] mt-2 py-3 px-4 rounded-xl bg-navy hover:bg-royal dark:bg-royal dark:hover:bg-blue-700 disabled:opacity-60 active:scale-95 text-white font-semibold text-base shadow-soft inline-flex items-center justify-center gap-2 transition-all"
             >
-              {checking && <Loader2 className="w-4 h-4 animate-spin" />}
-              {checking ? 'Signing In...' : 'Sign In to POS'}
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {submitting ? 'Signing In...' : 'Sign In to POS'}
             </button>
           </form>
         </div>

@@ -10,11 +10,6 @@ export const SHOP_INFO = {
   email: 'sanukarimkulam@gmail.com',
 }
 
-export const DEFAULT_CREDENTIALS = {
-  username: 'sanu',
-  password: 'Sanu@7175',
-}
-
 export const DEFAULT_SETTINGS = {
   defaultBilledBy: 'sanu',
   logo: DEFAULT_LOGO,

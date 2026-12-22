@@ -104,15 +104,26 @@ export default function Billing({
 
   const totals = useMemo(() => {
     const subtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0)
-    const rawVal = Math.max(0, Number(discountInput) || 0)
+    const hasInput = discountInput !== ''
+    const rawVal = hasInput ? Number(discountInput) : 0
 
+    let discountError = ''
+    if (hasInput && (!Number.isFinite(rawVal) || rawVal < 0)) {
+      discountError = 'Discount cannot be negative.'
+    } else if (discountType === 'percent' && rawVal > 100) {
+      discountError = 'Percentage discount cannot exceed 100%.'
+    } else if (discountType === 'amount' && rawVal > subtotal) {
+      discountError = 'Discount cannot exceed the subtotal.'
+    }
+
+    const safeVal = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 0
     let discountAmount = 0
     let clampedValue = 0
     if (discountType === 'percent') {
-      clampedValue = Math.min(100, rawVal)
+      clampedValue = Math.min(100, safeVal)
       discountAmount = (subtotal * clampedValue) / 100
     } else {
-      clampedValue = Math.min(subtotal, rawVal)
+      clampedValue = Math.min(subtotal, safeVal)
       discountAmount = clampedValue
     }
 
@@ -123,6 +134,7 @@ export default function Billing({
       subtotal,
       discountValue: clampedValue,
       discountAmount,
+      discountError,
       grandTotal,
       totalItems: cart.reduce((sum, item) => sum + item.qty, 0),
     }
@@ -213,7 +225,20 @@ export default function Billing({
       return null
     }
 
+    if (totals.discountError) {
+      onNotify('error', totals.discountError)
+      return null
+    }
+
     for (const cartItem of cart) {
+      if (!Number.isFinite(cartItem.price) || cartItem.price < 0) {
+        onNotify('error', `Invalid price for "${cartItem.name}".`)
+        return null
+      }
+      if (!Number.isInteger(cartItem.qty) || cartItem.qty <= 0) {
+        onNotify('error', `Quantity for "${cartItem.name}" must be at least 1.`)
+        return null
+      }
       const liveProduct = products.find((p) => p.id === cartItem.productId)
       if (!liveProduct || liveProduct.qty < cartItem.qty) {
         onNotify(
@@ -687,6 +712,11 @@ export default function Billing({
                   placeholder={discountType === 'percent' ? 'Enter % (0 - 100)' : 'Enter discount in ₹'}
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:border-royal"
                 />
+                {totals.discountError && (
+                  <p className="text-xs font-semibold text-rose-600 dark:text-rose-400" role="alert">
+                    {totals.discountError}
+                  </p>
+                )}
               </div>
 
               {/* Totals Breakdown */}
