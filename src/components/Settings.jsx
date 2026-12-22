@@ -5,7 +5,6 @@ import {
   ImagePlus,
   KeyRound,
   Loader2,
-  Mail,
   Moon,
   RotateCcw,
   Save,
@@ -21,7 +20,6 @@ import ConfirmModal from './ConfirmModal'
 
 export default function Settings({
   settings,
-  userEmail,
   products,
   sales,
   expenses,
@@ -283,7 +281,7 @@ export default function Settings({
               <h3 className="text-sm font-extrabold text-navy dark:text-white">{SHOP_INFO.name}</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{SHOP_INFO.address}</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mob: {SHOP_INFO.mobile} • {SHOP_INFO.email}
+                Mob: {SHOP_INFO.mobile}
               </p>
               <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-2">
                 <input
@@ -363,9 +361,8 @@ export default function Settings({
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Account Password
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
-                  <Mail className="w-3 h-3 shrink-0" />
-                  {userEmail || 'Authenticated user'}
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Requires current password for verification
                 </p>
               </div>
             </div>

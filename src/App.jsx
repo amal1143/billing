@@ -715,7 +715,6 @@ export default function App() {
             {activeTab === 'settings' && (
               <Settings
                 settings={settings}
-                userEmail={userEmail}
                 products={products}
                 sales={sales}
                 expenses={expenses}

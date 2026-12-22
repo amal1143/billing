@@ -7,7 +7,6 @@ export const SHOP_INFO = {
   address: 'CITY TOWER, NEMMARA, PALAKKAD - 678508',
   shortAddress: 'CITY TOWER, NEMMARA, PALAKKAD',
   mobile: '9037437175',
-  email: 'sanukarimkulam@gmail.com',
 }
 
 export const DEFAULT_SETTINGS = {

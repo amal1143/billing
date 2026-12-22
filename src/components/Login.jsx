@@ -149,10 +149,6 @@ export default function Login({ logo, theme, onToggleTheme, onSignIn }) {
           </form>
         </div>
       </div>
-
-      <p className="mt-5 text-xs text-slate-400 dark:text-slate-500 font-medium text-center">
-        {SHOP_INFO.name} • Mob: {SHOP_INFO.mobile}
-      </p>
     </div>
   )
 }

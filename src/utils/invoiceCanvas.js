@@ -152,7 +152,7 @@ export async function generateInvoiceImage(bill, logoSrc = DEFAULT_LOGO) {
   }
   ctx.restore()
 
-  // Shop Name, Address, Mobile, Email
+  // Shop Name, Address, Mobile
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
 
@@ -166,7 +166,7 @@ export async function generateInvoiceImage(bill, logoSrc = DEFAULT_LOGO) {
 
   ctx.fillStyle = '#64748b'
   ctx.font = '500 18px Inter, system-ui, -apple-system, sans-serif'
-  ctx.fillText(`Mobile: ${SHOP_INFO.mobile}   •   Email: ${SHOP_INFO.email}`, width / 2, 264)
+  ctx.fillText(`Mobile: ${SHOP_INFO.mobile}`, width / 2, 264)
 
   // Header divider line
   ctx.strokeStyle = '#e2e8f0'
